@@ -52,9 +52,9 @@ function restoreCard(n, fresh) { if (fresh) cards[n] = make(n, true); const befo
     console.log('browser:', exe, (await call('Browser.getVersion')).product);
     const loaded = await call('Extensions.loadUnpacked', { path: path.join(root, 'extension') });
     check('extension loaded under the manifest-key ID', loaded.id === EXT_ID, loaded.id);
-    let sw; for (let i = 0; i < 50 && !sw; i++) { sw = (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && /^chrome-extension:\/\/[a-p]{32}\/background\.js$/.test(t.url)); if (!sw) await sleep(200); }
+    let sw; for (let i = 0; i < 50 && !sw; i++) { sw = (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url === `chrome-extension://${loaded.id}/background.js`); if (!sw) await sleep(200); }
     check('service worker started', !!sw); if (!sw) throw new Error('no worker');
-    const swS = await attach(sw.targetId), inSw = e => evalIn(swS, e);
+    const swS = await attach(sw.targetId), inSw = e => evalIn(swS, e); await require('./helpers/ext-safety.cjs').guardWorker(inSw, loaded.id);
     const page = (await call('Target.createTarget', { url: URL_ })).targetId, pageS = await attach(page), inPage = e => evalIn(pageS, e);
     await call('Runtime.enable', {}, pageS); await call('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false }, pageS);
     await sleep(9000);

@@ -473,6 +473,12 @@
   "vb_cant_save": {
     "message": "لا يمكن حفظ هذا الفيديو"
   },
+  "vb_debug_copied": {
+    "message": "تم نسخ معلومات التصحيح"
+  },
+  "vb_debug_failed": {
+    "message": "تعذّر نسخ معلومات التصحيح"
+  },
   "vb_choose": {
     "message": "تنزيل ($COUNT$)",
     "placeholders": {
@@ -485,16 +491,16 @@
     "message": "فيديو + صوت"
   },
   "vb_pair_short": {
-    "message": "ملفان"
+    "message": "تنزيلان"
   },
   "vb_pair_note": {
-    "message": "يُحفظ كملفين (فيديو فقط وصوت فقط). سيتم دمجهما في إصدار لاحق."
+    "message": "تنزيلان متتاليان: أولاً الفيديو بدون صوت، ثم الصوت. لا يدمجهما NeoDM بعد."
   },
   "vb_guess": {
     "message": "ربما هذا الفيديو"
   },
   "vb_sent_pair": {
-    "message": "تم إرسال الفيديو والصوت كملفين"
+    "message": "أُرسل الفيديو والصوت يتبعه (تنزيلان)"
   },
   "vb_stream_disabled": {
     "message": "لا يستطيع NeoDM حفظ هذا البث"
@@ -627,5 +633,62 @@
   },
   "subs_hint_dismiss": {
     "message": "إخفاء هذه الملاحظة"
+  },
+  "ytsub_options": {
+    "message": "خيارات الترجمة"
+  },
+  "ytsub_tab_whole": {
+    "message": "الفيديو كاملاً"
+  },
+  "ytsub_tab_with": {
+    "message": "مع الترجمة"
+  },
+  "ytsub_tab_only": {
+    "message": "الترجمة فقط"
+  },
+  "ytsub_whole_note": {
+    "message": "يفتح NeoDM الفيديو وتختار الجودة هناك."
+  },
+  "ytsub_language": {
+    "message": "اللغة"
+  },
+  "ytsub_format": {
+    "message": "صيغة الملف"
+  },
+  "ytsub_loading": {
+    "message": "جارٍ جلب اللغات..."
+  },
+  "ytsub_none": {
+    "message": "لا يحتوي هذا الفيديو على ترجمة."
+  },
+  "ytsub_unavailable": {
+    "message": "اختر اللغة في NeoDM بعد الإرسال"
+  },
+  "ytsub_auto": {
+    "message": "تلقائي"
+  },
+  "ytsub_with_note": {
+    "message": "تُضاف الترجمة إلى الفيديو."
+  },
+  "ytsub_only_note": {
+    "message": "يحفظ ملف الترجمة فقط."
+  },
+  "vb_fb_unfound": {
+    "message": "لم يتم العثور على هذا الفيديو بعد. اتركه يعمل بضع ثوانٍ ثم اضغط مرة أخرى."
+  },
+  "vb_fb_unfound_debug": {
+    "message": "لم يتم العثور على هذا الفيديو بعد. اتركه يعمل بضع ثوانٍ ثم اضغط مرة أخرى. اضغط مع الاستمرار على Shift لنسخ معلومات التصحيح."
+  },
+  "vb_fb_retry": {
+    "message": "حاول مرة أخرى"
+  },
+  "vb_pair_short_one": {
+    "message": "ملف واحد مع الصوت"
+  },
+  "vb_pair_note_one": {
+    "message": "تنزيل واحد: يجلب NeoDM الفيديو وصوته ويدمجهما في ملف واحد."
+  },
+  "vb_sent_pair_one": {
+    "message": "أُرسل: فيديو مع الصوت، ملف واحد"
   }
 }

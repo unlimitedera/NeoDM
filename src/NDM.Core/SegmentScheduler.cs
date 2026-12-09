@@ -17,9 +17,9 @@ public sealed partial class DownloadManager
         job.ActiveConnectionCount = w.Segments.Count(s => s.Active) + (w.Probing ? 1 : 0);
         if (w.Streaming && job.ActiveConnectionCount == 0) job.ActiveConnectionCount = 1;
         job.Segments = Array.AsReadOnly(w.Segments.Select(s =>
-            new DownloadSegmentSnapshot(s.Start, s.Length == long.MaxValue ? 0 : s.Length, s.Done, s.Active)).ToArray());
+            new DownloadSegmentSnapshot(s.Start, s.Length == long.MaxValue ? 0 : s.Length, s.Done, s.Active, s.Active ? null : s.Reason)).ToArray());
         job.RemainingTime = SnapshotTime.Remaining(job);
-        job.Sources = SourcesLocked(w); job.MirrorChoice = w.MirrorChoice; job.ChecksumKnown = w.Expected is not null; job.ChecksumVerified = w.ChecksumVerified; job.MirrorUnverified = w.MirrorUnverified;
+        job.LinkHistory = w.History.Count == 0 ? Array.Empty<string>() : w.History.ToArray(); job.Sources = SourcesLocked(w); job.MirrorChoice = w.MirrorChoice; job.ChecksumKnown = w.Expected is not null; job.ChecksumVerified = w.ChecksumVerified; job.MirrorUnverified = w.MirrorUnverified;
         if (w.Request.StreamKind != StreamKind.None && job.Status == "Downloading")
         {
             job.ActiveConnectionCount = Volatile.Read(ref w.StreamActive) + (w.Probing ? 1 : 0);
@@ -161,7 +161,9 @@ public sealed partial class DownloadManager
     private async Task<SegmentRefusedException?> RunSegmentOwnedAsync(Work w, Segment segment, Probe probe, CancellationToken token)
     {
         try { await SegmentAsync(w, segment, probe, token).ConfigureAwait(false); return null; }
-        catch (SegmentRefusedException refused) { return refused; }
+        catch (SegmentRefusedException refused) { lock (gate) segment.Reason = "refused"; return refused; }
+        catch (StalledException stalled) { lock (gate) segment.Reason = stalled.NoAnswer ? "no-answer" : "stalled"; throw; }
+        catch (Exception ex) when (ex is (IOException and not InsufficientDiskSpaceException) or HttpRequestException) { lock (gate) segment.Reason ??= "dropped"; throw; }
         finally { lock (gate) segment.Active = false; }
     }
 

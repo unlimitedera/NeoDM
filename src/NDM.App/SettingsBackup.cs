@@ -22,7 +22,7 @@ public static class SettingsBackup
     {
         nameof(AppSettings.ProxyPasswordProtected), nameof(AppSettings.ProxyUsername), nameof(AppSettings.RunProgramEnabled), nameof(AppSettings.RunProgramPath), nameof(AppSettings.RunProgramArguments),
         nameof(AppSettings.UpdateToastVersion), nameof(AppSettings.LastUpdateCheckUtc), nameof(AppSettings.SkippedUpdateVersion), nameof(AppSettings.MutedExtensionVersions),
-        nameof(AppSettings.ExtensionNoticeTimes), nameof(AppSettings.BrowserExtensions), nameof(AppSettings.RecentPackageNames), nameof(AppSettings.SettingsSchema), nameof(AppSettings.AdditionalSettings),
+        nameof(AppSettings.ExtensionNoticeTimes), nameof(AppSettings.BrowserExtensions), nameof(AppSettings.RecentPackageNames), nameof(AppSettings.RecentSaveFolders), nameof(AppSettings.SettingsSchema), nameof(AppSettings.AdditionalSettings),
         nameof(AppSettings.DownloadsStarted), nameof(AppSettings.TabsOfferAt), nameof(AppSettings.SetupDone), nameof(AppSettings.SessionCompletionAction),
         nameof(AppSettings.CustomCategories), nameof(AppSettings.BuiltInCategories), nameof(AppSettings.CompletionAction), nameof(AppSettings.CompletionRemember)
     };

@@ -8,7 +8,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/YoutubePageLink.cs" Link="YoutubePageLink.cs" />
+    <Compile Include="../Shared/PairAudioLink.cs" Link="PairAudioLink.cs" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <EmbeddedResource Include="Data/ip-country.bin" LogicalName="ip-country.bin" />
+    <EmbeddedResource Include="Clip/Models/haarcascade_frontalface_default.xml" LogicalName="face-cascade.xml" />
   </ItemGroup>
 </Project>

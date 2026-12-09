@@ -60,6 +60,7 @@ async function run(label, extensionDir, site) {
     const id = (await call('Extensions.loadUnpacked', { path: extensionDir })).id;
     const sw = await wait(async () => (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url === `chrome-extension://${id}/background.js`), 'service worker');
     const worker = await attach(sw.targetId);
+    await require('./helpers/ext-safety.cjs').guardWorker(e => evaluate(worker, e), id);
     await wait(() => evaluate(worker, 'typeof chrome !== "undefined" && !!chrome.runtime && !!chrome.storage').catch(() => false), 'worker ready');
     const base = `http://127.0.0.1:${site.port}`;
     const NONCE = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';

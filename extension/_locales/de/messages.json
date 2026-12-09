@@ -473,6 +473,12 @@
   "vb_cant_save": {
     "message": "Video kann nicht gespeichert werden"
   },
+  "vb_debug_copied": {
+    "message": "Debug-Infos kopiert"
+  },
+  "vb_debug_failed": {
+    "message": "Debug-Infos konnten nicht kopiert werden"
+  },
   "vb_choose": {
     "message": "Herunterladen ($COUNT$)",
     "placeholders": {
@@ -485,16 +491,16 @@
     "message": "Video + Audio"
   },
   "vb_pair_short": {
-    "message": "2 Dateien"
+    "message": "2 Downloads"
   },
   "vb_pair_note": {
-    "message": "Wird als zwei Dateien gespeichert (nur Video und nur Audio). Das Zusammenfügen kommt in einer späteren Version."
+    "message": "Zwei Downloads nacheinander: zuerst das Video ohne Ton, dann der Ton. NeoDM fügt sie noch nicht zusammen."
   },
   "vb_guess": {
     "message": "könnte dieses Video sein"
   },
   "vb_sent_pair": {
-    "message": "Video und Audio als zwei Dateien gesendet"
+    "message": "Video gesendet, der Ton folgt (zwei Downloads)"
   },
   "vb_stream_disabled": {
     "message": "NeoDM kann diesen Stream nicht speichern"
@@ -627,5 +633,62 @@
   },
   "subs_hint_dismiss": {
     "message": "Diesen Hinweis ausblenden"
+  },
+  "ytsub_options": {
+    "message": "Untertitel-Optionen"
+  },
+  "ytsub_tab_whole": {
+    "message": "Ganzes Video"
+  },
+  "ytsub_tab_with": {
+    "message": "Mit Untertiteln"
+  },
+  "ytsub_tab_only": {
+    "message": "Nur Untertitel"
+  },
+  "ytsub_whole_note": {
+    "message": "NeoDM öffnet das Video, die Qualität wählen Sie dort."
+  },
+  "ytsub_language": {
+    "message": "Sprache"
+  },
+  "ytsub_format": {
+    "message": "Dateiformat"
+  },
+  "ytsub_loading": {
+    "message": "Sprachen werden geholt..."
+  },
+  "ytsub_none": {
+    "message": "Dieses Video hat keine Untertitel."
+  },
+  "ytsub_unavailable": {
+    "message": "Wählen Sie die Sprache nach dem Senden in NeoDM"
+  },
+  "ytsub_auto": {
+    "message": "automatisch"
+  },
+  "ytsub_with_note": {
+    "message": "Die Untertitel werden zum Video hinzugefügt."
+  },
+  "ytsub_only_note": {
+    "message": "Speichert nur die Untertiteldatei."
+  },
+  "vb_fb_unfound": {
+    "message": "Dieses Video wurde noch nicht gefunden. Lass es ein paar Sekunden laufen und drücke erneut."
+  },
+  "vb_fb_unfound_debug": {
+    "message": "Dieses Video wurde noch nicht gefunden. Lass es ein paar Sekunden laufen und drücke erneut. Halte Umschalt gedrückt und drücke, um Debug-Infos zu kopieren."
+  },
+  "vb_fb_retry": {
+    "message": "Erneut versuchen"
+  },
+  "vb_pair_short_one": {
+    "message": "1 Datei mit Ton"
+  },
+  "vb_pair_note_one": {
+    "message": "Ein Download: NeoDM lädt das Video und seinen Ton und fügt beides zu einer Datei zusammen."
+  },
+  "vb_sent_pair_one": {
+    "message": "Gesendet: Video mit Ton, eine Datei"
   }
 }

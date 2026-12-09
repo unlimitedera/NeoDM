@@ -30,7 +30,7 @@ public static class YoutubeUrls
 }
 
 /// <summary>Preset (1.11.0, playlists): the real format ids are not known yet; the job resolves the preset against the video's own format list when it starts. VideoId is then the fixed word "preset".</summary>
-public sealed record YoutubeSelection(string VideoId, string? AudioId = null, bool Mp3 = false, YoutubePreset? Preset = null, string? Container = null, bool VideoOnly = false, SubtitleRequest? Subtitles = null)
+public sealed record YoutubeSelection(string VideoId, string? AudioId = null, bool Mp3 = false, YoutubePreset? Preset = null, string? Container = null, bool VideoOnly = false, SubtitleRequest? Subtitles = null, ClipSpec? Clip = null)
 {
     internal static bool SafeId(string? id) => id is not null && Regex.IsMatch(id, @"\A[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\z");
     public static YoutubeSelection FromPreset(YoutubePreset preset, bool mp3 = false) => new("preset", null, mp3 && preset.AudioOnly, preset);
@@ -39,6 +39,7 @@ public sealed record YoutubeSelection(string VideoId, string? AudioId = null, bo
         if (Preset is not null && (!Preset.IsValid || AudioId is not null || VideoId != "preset" || Mp3 && !Preset.AudioOnly)) throw new ArgumentException("Invalid YouTube preset.");
         if (!SafeId(VideoId) || (AudioId is not null && !SafeId(AudioId)) || (Mp3 && AudioId is not null)) throw new ArgumentException("Invalid YouTube format selection.");
         if (Container is not null && !YoutubeFormatPicker.Containers.Contains(Container) || VideoOnly && (AudioId is not null || Mp3 || Preset is not null) || Subtitles is not null && (!Subtitles.IsValid || Mp3)) throw new ArgumentException("Invalid YouTube format selection.");
+        if (Clip is not null && (Clip.Problem() is not null || Preset is not null || Mp3 || Subtitles is not null || VideoOnly)) throw new ArgumentException("Invalid YouTube format selection.");
     }
 }
 public sealed record YoutubeFormat(string Id, string Extension, int Height, int Bitrate, bool Video, bool Audio, long Size = 0, bool SizeEstimated = false, string? VideoCodec = null, string? AudioCodec = null, double Fps = 0)
@@ -55,7 +56,7 @@ public sealed class YoutubeException : Exception
 }
 
 /// <summary>Only the desktop uses this service. Tools are optional, pinned and never updated by a helper process.</summary>
-public sealed class YoutubeService
+public sealed partial class YoutubeService
 {
     public static readonly ToolPin ExtractorPin = new("https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp.exe", "2026.10.26", 23575744,
         "f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d", "yt-dlp.exe", 23575744, "f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d");
@@ -160,7 +161,9 @@ public sealed class YoutubeService
     private static int Number(JsonElement e, string key, int max) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var n) && double.IsFinite(n) ? (int)Math.Clamp(n, 0, max) : 0;
     public static string OutputExtension(YoutubeSelection selection, YoutubeMetadata metadata)
     {
-        selection.Validate(); var v = metadata.Formats.SingleOrDefault(f => f.Id == selection.VideoId) ?? throw new YoutubeException("youtube.format");
+        selection.Validate();
+        if (selection.Subtitles is { Only: true } only) return only.Format == SubtitleFormat.Vtt ? "vtt" : "srt";
+        if (selection.Clip is { } part) { _ = metadata.Formats.SingleOrDefault(f => f.Id == selection.VideoId) ?? throw new YoutubeException("youtube.format"); return part.Extension; } var v = metadata.Formats.SingleOrDefault(f => f.Id == selection.VideoId) ?? throw new YoutubeException("youtube.format");
         string ext;
         if (selection.AudioId is { } id)
         {
@@ -194,7 +197,7 @@ public sealed class YoutubeService
         }
         catch (Exception ex) when (ex is YoutubeException or ToolException or IOException or System.ComponentModel.Win32Exception or InvalidOperationException) { return SubtitleListing.Empty; }
     }
-    public const string SubtitleTemplate = "%(.{subtitles,automatic_captions})j";
+    public const string SubtitleTemplate = "%(.{subtitles,automatic_captions,language})j";
 
     /// <summary>Counts the subtitle streams of a finished embed output (1.13.1). Null means "could not check" and is accepted; 0 marks the embed as failed.
     /// Tests replace it; the default runs the ffprobe.exe that sits next to the verified ffmpeg.</summary>
@@ -225,6 +228,8 @@ public sealed class YoutubeService
         var metadata = await InspectAsync(url, cancellation).ConfigureAwait(false);
         metadataSeen?.Invoke(metadata);
         selection = YoutubePresets.Resolve(selection, metadata); var ext = OutputExtension(selection, metadata);
+        if (selection.Subtitles is { Only: true } onlyRequest) return await SubtitlesOnlyAsync(url, onlyRequest, folder, muxer, cancellation, telemetry).ConfigureAwait(false);
+        if (selection.Clip is not null) return await DownloadClipAsync(url, selection, folder, muxer, speedLimit, progress, cancellation, telemetry, metadata, extras).ConfigureAwait(false);
         var tracker = new YoutubeProgressTracker(selection, metadata); telemetry?.Invoke(tracker.Snapshot());
         using var runtime = Runtime.OpenVerified();
         var chosenVideo = metadata.Formats.Single(f => f.Id == selection.VideoId); var remux = NeedsRemux(selection, chosenVideo);
@@ -251,6 +256,23 @@ public sealed class YoutubeService
         if (!File.Exists(path) || new FileInfo(path).Length == 0 || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new YoutubeException("youtube.output");
         return path;
     }
+    /// <summary>"Subtitles only": fetches the one chosen caption file and nothing else (no picture, no sound). The file is returned for the job to place.</summary>
+    private async Task<string> SubtitlesOnlyAsync(string url, SubtitleRequest request, string folder, ToolManager muxer, CancellationToken cancellation, Action<YoutubeProgress>? telemetry)
+    {
+        telemetry?.Invoke(new YoutubeProgress(0, 0, false, "subtitles"));
+        var choice = request.Choices[0];
+        using var runtime = Runtime.OpenVerified(); using var ffmpeg = muxer.OpenVerified(requirePinned: true);
+        Directory.CreateDirectory(folder);
+        var identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(YoutubeUrls.Canonical(url) + "|subs|" + choice.Code + choice.Auto + request.Format)));
+        folder = Path.Combine(Path.GetFullPath(folder), "youtube-" + identity[..32]); Directory.CreateDirectory(folder);
+        if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) throw new YoutubeException("youtube.output");
+        await RunAsync(SubtitleRules.FetchArguments(url, runtime.Path, folder, new[] { choice.Code }, choice.Auto, ffmpeg.Path, request.Format), TimeSpan.FromMinutes(5), 65536, folder, null, cancellation).ConfigureAwait(false);
+        var ext = request.Format == SubtitleFormat.Vtt ? ".vtt" : ".srt";
+        var file = Directory.GetFiles(folder, "media.*" + ext).OrderBy(f => f, StringComparer.Ordinal).FirstOrDefault(f => new FileInfo(f).Length > 0 && (File.GetAttributes(f) & FileAttributes.ReparsePoint) == 0);
+        if (file is null) throw new YoutubeException("youtube.subtitles_none");
+        telemetry?.Invoke(new YoutubeProgress(1000, 1000, false, "finalizing"));
+        return file;
+    }
     private static string PlainExtension(YoutubeSelection selection, YoutubeFormat v) =>
         selection.AudioId is not null ? selection.Container ?? "mkv" : selection.VideoOnly ? selection.Container ?? v.Extension : v.Video && selection.Container is { } c ? c : v.Extension;
 
@@ -267,12 +289,13 @@ public sealed class YoutubeService
             {
                 var codes = request.Choices.Where(c => c.Auto == auto).Select(c => c.Code).Distinct(StringComparer.Ordinal).ToArray();
                 if (codes.Length == 0) continue;
-                try { await RunAsync(SubtitleRules.FetchArguments(url, runtimePath, folder, codes, auto, ffmpeg.Path), TimeSpan.FromMinutes(5), 65536, folder, null, cancellation).ConfigureAwait(false); }
+                try { await RunAsync(SubtitleRules.FetchArguments(url, runtimePath, folder, codes, auto, ffmpeg.Path, request.Format), TimeSpan.FromMinutes(5), 65536, folder, null, cancellation).ConfigureAwait(false); }
                 catch (YoutubeException) when (!cancellation.IsCancellationRequested) { extras?.Warn("youtube.subtitles_failed"); }
             }
-            foreach (var file in Directory.GetFiles(folder, "media.*.srt").OrderBy(f => f, StringComparer.Ordinal))
+            var dot = request.Format == SubtitleFormat.Vtt ? ".vtt" : ".srt";
+            foreach (var file in Directory.GetFiles(folder, "media.*" + dot).OrderBy(f => f, StringComparer.Ordinal))
             {
-                var name = Path.GetFileName(file); var code = name["media.".Length..^".srt".Length];
+                var name = Path.GetFileName(file); var code = name["media.".Length..^dot.Length];
                 if (request.Choices.Any(c => c.Code == code) && new FileInfo(file).Length > 0 && (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0 && found.All(f => f.Language != code)) found.Add(new(file, code));
             }
             if (found.Count == 0) { extras?.Warn("youtube.subtitles_none"); return video; }

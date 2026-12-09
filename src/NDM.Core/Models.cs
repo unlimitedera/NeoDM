@@ -8,8 +8,11 @@ namespace NDM.Core;
 /// StreamKind / StreamVariantId / StreamAudioId / PreferMp4 (optional, 1.6.0): a streaming download (HLS or DASH): the manifest address is Url; the ids come from <see cref="StreamManifest"/> (null = best quality and its default sound); PreferMp4 asks for an MP4 file when the pieces are transport streams (needs the helper tool).
 /// Package (optional, 1.9.0): the name of the group this download belongs to (link grabber); shown in the list, 120 characters at most, no control characters.
 /// PackageSlots (optional, 1.11.0): for a YouTube playlist package, how many of its videos may run at the same time (1 to 4); the engine also waits a few seconds between starts of the same package. Null = no package limit.
+/// Checksum (optional, 2.1.0): a checksum the user pasted, in the saved form of <see cref="UserChecksum"/> (<c>sha-256:hex</c>); the finished file is read and compared with it in the background.
+/// Audio (optional, 2.1.0): the sound track of a video-only file (<see cref="NDM.Protocol.PairAudio"/>); both are downloaded and joined into one file. Plain HTTP only.
+/// Password (optional, 2.1.0): the FTP password taken from the link; kept in memory and, protected, in the queue file; never part of <see cref="DownloadJob.Url"/>.
 /// FileName null or AutoName true = NeoDM may still refine the name from the server (Content-Disposition, redirects, Content-Type, file signature); an explicit name is kept as is.</summary>
-public record DownloadRequest(string Url, string? FileName = null, string? Referer = null, string? Cookie = null, bool AutoName = false, string? TargetDirectory = null, long? ExpectedSize = null, string? ExpectedMime = null, string? UserAgent = null, string? Accept = null, string? AcceptLanguage = null, StreamKind StreamKind = StreamKind.None, string? StreamVariantId = null, string? StreamAudioId = null, bool PreferMp4 = false, YoutubeSelection? Youtube = null, string? Package = null, int? PackageSlots = null, SubtitleRequest? Subtitles = null, string? QueueId = null, string? PageUrl = null);
+public record DownloadRequest(string Url, string? FileName = null, string? Referer = null, string? Cookie = null, bool AutoName = false, string? TargetDirectory = null, long? ExpectedSize = null, string? ExpectedMime = null, string? UserAgent = null, string? Accept = null, string? AcceptLanguage = null, StreamKind StreamKind = StreamKind.None, string? StreamVariantId = null, string? StreamAudioId = null, bool PreferMp4 = false, YoutubeSelection? Youtube = null, string? Package = null, int? PackageSlots = null, SubtitleRequest? Subtitles = null, string? QueueId = null, string? PageUrl = null, string? Checksum = null, string? Password = null, NDM.Protocol.PairAudio? Audio = null);
 
 /// <summary>A detached snapshot. Poll Jobs again for fresh progress.</summary>
 public sealed class DownloadJob
@@ -27,8 +30,26 @@ public sealed class DownloadJob
     public DateTimeOffset? AddedAt { get; internal set; }
     /// <summary>1.16.0: id of the queue this download belongs to ("main" = Main queue).</summary>
     public string QueueId { get; internal set; } = QueueIds.Main;
-    public string Status { get; internal set; } = "Queued";
+    /// <summary>The job's state. 2.1.0: the change into Completed stamps <see cref="CompletedAt"/>, the first change into Connecting or Downloading stamps <see cref="StartedAt"/>.</summary>
+    public string Status
+    {
+        get => status;
+        internal set
+        {
+            if (value == "Completed" && status != "Completed") CompletedAt = DateTimeOffset.UtcNow;
+            else if (value is "Connecting" or "Downloading" && StartedAt is null) StartedAt = DateTimeOffset.UtcNow;
+            status = value;
+        }
+    }
+    private string status = "Queued";
+    /// <summary>2.1.0: when the download finished (set when the status becomes Completed, saved with the job). For a finished job saved before 2.1.0 it is the file's last-write time when the file still exists, else null.</summary>
+    public DateTimeOffset? CompletedAt { get; internal set; }
+    /// <summary>2.1.0: when the download first started transferring (saved with the job); null when it never started or for jobs saved before 2.1.0.</summary>
+    public DateTimeOffset? StartedAt { get; internal set; }
     public bool IsYoutube { get; internal set; }
+    /// <summary>2.1.0: a video-only file and its sound, downloaded one after the other and joined into one file; <see cref="PairStage"/> 0 = picture, 1 = sound, 2 = joining.</summary>
+    public bool IsPair { get; internal set; }
+    public int PairStage { get; internal set; }
     public bool TotalBytesEstimated { get; internal set; }
     public string? YoutubePhase { get; internal set; }
     public long TotalBytes { get; internal set; }
@@ -46,9 +67,19 @@ public sealed class DownloadJob
     /// <summary>2.0.0: the sources of the file, the original address first (empty when the file has no mirrors), the user's choice (null = Automatic), and what is known about the checksum: one is published, the finished file matched it, or a mirror gave bytes that no checksum could check.</summary>
     public IReadOnlyList<MirrorInfo> Sources { get; internal set; } = Array.Empty<MirrorInfo>();
     public string? MirrorChoice { get; internal set; }
+    /// <summary>2.1.0: the addresses this download had before its link was changed, newest first (no cookies); empty when the link never changed.</summary>
+    public IReadOnlyList<string> LinkHistory { get; internal set; } = Array.Empty<string>();
     public bool ChecksumKnown { get; internal set; }
     public bool ChecksumVerified { get; internal set; }
     public bool MirrorUnverified { get; internal set; }
+    /// <summary>2.1.0: the checksum the user pasted (saved form, for example <c>sha-256:abc</c>; null = none), what the check found (<see cref="ChecksumStates"/>), the bytes read so far while it runs and the checksum the file really has after a mismatch.</summary>
+    public string? PastedChecksum { get; internal set; }
+    public string ChecksumState { get; internal set; } = "";
+    public long ChecksumCheckedBytes { get; internal set; }
+    public string? ChecksumActual { get; internal set; }
+    public long ChecksumTotalBytes { get; internal set; }
+    /// <summary>2.1.0: for an FTP download, the file's date on the server (null when the server does not tell or for other downloads).</summary>
+    public DateTimeOffset? ServerDate { get; internal set; }
     public string? Error { get; internal set; }
     /// <summary>Category of a failure (for example <see cref="ContentGuard.WrongContent"/>); null for ordinary errors.</summary>
     public string? ErrorCode { get; internal set; }
@@ -61,6 +92,10 @@ public sealed class DownloadJob
     public int? ErrorStatus { get; internal set; }
     /// <summary>The attempt trail of the last run, for example "Attempt 1: 403, Attempt 2 (without Range): 200"; null when the first request was accepted.</summary>
     public string? Attempts { get; internal set; }
+    /// <summary>2.1.0: a plain note about the last run for the details area (code <c>part-mismatch</c>: part <see cref="NoticeNumber"/> did not match the server and is fetched again); null when there is none. <see cref="Notice"/> is the English text.</summary>
+    public string? NoticeCode { get; internal set; }
+    public int NoticeNumber { get; internal set; }
+    public string? Notice { get; internal set; }
     public DateTimeOffset? ScheduledAt { get; internal set; }
     public TimeSpan? RemainingTime { get; internal set; }
     public bool? ResumeSupported { get; internal set; }
@@ -89,7 +124,7 @@ public sealed class DownloadJob
 }
 
 /// <summary>Detached byte-range telemetry; Length includes bytes already downloaded.</summary>
-public sealed record DownloadSegmentSnapshot(long Start, long Length, long DownloadedBytes, bool IsActive);
+public sealed record DownloadSegmentSnapshot(long Start, long Length, long DownloadedBytes, bool IsActive, string? Reason = null);
 
 internal static class SnapshotTime
 {
@@ -134,6 +169,8 @@ public sealed class DownloadOptions
     public long SpaceCheckIntervalBytes { get; init; } = 16L * 1024 * 1024;
     /// <summary>Streaming downloads: parallel piece downloads per job (1 to 16).</summary>
     public int StreamConnections { get; init; } = 8;
+    /// <summary>For the local test servers of the test projects only: a video + sound pair whose two addresses are the same loopback address is accepted. The app never sets this; the bridge and the host always apply the full address checks.</summary>
+    public bool AllowLoopbackPair { get; init; }
     /// <summary>Streaming downloads: tries per piece and the first pause between tries (doubles each time).</summary>
     public int StreamSegmentTries { get; init; } = 3;
     public TimeSpan StreamRetryDelay { get; init; } = TimeSpan.FromMilliseconds(300);
@@ -146,6 +183,10 @@ public sealed class DownloadOptions
     public Func<IReadOnlyList<string>, CancellationToken, Task<int?[]>>? ConnectProbe { get; init; }
     /// <summary>2.0.0: folder for the part files of new downloads; null = next to the file (same drive as the download).</summary>
     public string? TemporaryFolder { get; init; }
+    /// <summary>2.1.0: pauses before each automatic try after the server stopped sending data (the job keeps its parts); the number of entries is the number of tries. Null = 5, 15, 30 and 60 seconds. A seam for tests.</summary>
+    public IReadOnlyList<TimeSpan>? StallBackoff { get; init; }
+    /// <summary>2.1.0: how an FTPS server's certificate is judged; null = the system's own check (the only value the app uses). A seam for tests with a self-made certificate.</summary>
+    public System.Net.Security.RemoteCertificateValidationCallback? FtpCertificateCheck { get; init; }
     internal void Validate()
     {
         if (MaxConcurrentDownloads is < 1 or > 16 || MaxSegments is < 1 or > 64 ||

@@ -9,6 +9,9 @@ namespace NDM.Core;
 /// <summary>1.13.0: how chosen subtitles are kept. Embed puts them into the video file; Separate saves one .srt file per language next to the video.</summary>
 public enum SubtitleMode { Embed, Separate }
 
+/// <summary>2.1.0: the text format of a saved or embedded subtitle. SubRip (.srt) stays the default; WebVTT (.vtt) is the other choice.</summary>
+public enum SubtitleFormat { Srt, Vtt }
+
 /// <summary>One ticked subtitle. Code is a YouTube language code (en, pt-BR) or, for HLS and DASH streams, the id of a subtitle track of the manifest. Auto = automatic captions.</summary>
 /// 1.14.0: Url (optional) marks a subtitle file the page's player loaded on its own (not listed in the manifest); Language and Label then say what it is. Stored with the job.
 public sealed record SubtitleChoice(string Code, bool Auto = false, string? Url = null, string? Language = null, string? Label = null)
@@ -39,11 +42,12 @@ public sealed record CapturedSubtitle(string Url, string Language, string Label,
 }
 
 /// <summary>What the user asked for (stored in the job so a restart repeats it). At most <see cref="MaxChoices"/> languages.</summary>
-public sealed record SubtitleRequest(SubtitleMode Mode, IReadOnlyList<SubtitleChoice> Choices)
+/// 2.1.0: Format is the file format; Only = true saves just the subtitle file and downloads no video (always Separate).
+public sealed record SubtitleRequest(SubtitleMode Mode, IReadOnlyList<SubtitleChoice> Choices, SubtitleFormat Format = SubtitleFormat.Srt, bool Only = false)
 {
     public const int MaxChoices = 40;
     public static bool SafeCode(string? code) => code is not null && Regex.IsMatch(code, @"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,39}\z");
-    public bool IsValid => Choices is { Count: > 0 and <= MaxChoices } && Choices.All(c => SafeCode(c.Code) && (c.Url is null || ValidFileAddress(c.Url))) && Enum.IsDefined(Mode);
+    public bool IsValid => Choices is { Count: > 0 and <= MaxChoices } && Choices.All(c => SafeCode(c.Code) && (c.Url is null || ValidFileAddress(c.Url))) && Enum.IsDefined(Mode) && Enum.IsDefined(Format) && (!Only || Mode == SubtitleMode.Separate);
     static bool ValidFileAddress(string url) => url.Length <= 2048 && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" && string.IsNullOrEmpty(u.UserInfo);
 }
 
@@ -51,7 +55,7 @@ public sealed record SubtitleRequest(SubtitleMode Mode, IReadOnlyList<SubtitleCh
 public sealed record SubtitleLanguage(string Code, string Name, bool Auto);
 
 /// <summary>The caption languages of a video: uploaded by the creator first, then automatic ones. Never contains caption text.</summary>
-public sealed record SubtitleListing(IReadOnlyList<SubtitleLanguage> Manual, IReadOnlyList<SubtitleLanguage> Automatic)
+public sealed record SubtitleListing(IReadOnlyList<SubtitleLanguage> Manual, IReadOnlyList<SubtitleLanguage> Automatic, string? OriginalLanguage = null)
 {
     public static readonly SubtitleListing Empty = new(Array.Empty<SubtitleLanguage>(), Array.Empty<SubtitleLanguage>());
     public bool Any => Manual.Count + Automatic.Count > 0;
@@ -110,7 +114,8 @@ public static class SubtitleRules
             var manual = Read(doc.RootElement, "subtitles", false, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
             var taken = manual.Select(m => m.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var auto = Read(doc.RootElement, "automatic_captions", true, taken);
-            return new(manual, auto);
+            string? original = null; if (doc.RootElement.TryGetProperty("language", out var lang) && lang.ValueKind == JsonValueKind.String && lang.GetString() is { } lc && SubtitleRequest.SafeCode(lc)) original = lc;
+            return new(manual, auto, original);
         }
         catch (JsonException) { return SubtitleListing.Empty; }
     }
@@ -169,11 +174,11 @@ public static class SubtitleRules
     /// 1.13.1: creator captions are asked for through the embedded TV player. When this bug was reproduced, the default player's caption addresses answered
     /// 429 Too Many Requests (so no caption file existed and nothing could be embedded), while the embedded TV player still handed them out. Automatic captions
     /// keep the default player; when YouTube refuses them the job reports the failure instead of claiming success.</summary>
-    public static List<string> FetchArguments(string url, string runtimePath, string folder, IEnumerable<string> codes, bool auto, string ffmpegPath)
+    public static List<string> FetchArguments(string url, string runtimePath, string folder, IEnumerable<string> codes, bool auto, string ffmpegPath, SubtitleFormat format = SubtitleFormat.Srt)
     {
         var args = YoutubeService.BaseArguments(url, runtimePath);
         var prefix = new List<string> { "--skip-download", "--no-simulate", "--no-overwrites", "--no-mtime", auto ? "--write-auto-subs" : "--write-subs", "--sub-langs", string.Join(",", codes),
-            "--sub-format", "vtt/best", "--convert-subs", "srt", "--paths", folder, "--output", "media.%(ext)s", "--no-write-info-json", "--no-write-thumbnail", "--ffmpeg-location", ffmpegPath };
+            "--sub-format", "vtt/best", "--convert-subs", format == SubtitleFormat.Vtt ? "vtt" : "srt", "--paths", folder, "--output", "media.%(ext)s", "--no-write-info-json", "--no-write-thumbnail", "--ffmpeg-location", ffmpegPath };
         if (!auto) prefix.AddRange(new[] { "--extractor-args", "youtube:player_client=tv_embedded" });
         args.InsertRange(0, prefix);
         return args;
@@ -205,10 +210,10 @@ public static class SubtitleRules
         (output ?? "").Split('\n').Count(l => l.Trim() is { Length: > 0 } t && t.All(char.IsDigit));
 
     /// <summary>File name of a separate subtitle next to a video: "My video.en.srt".</summary>
-    public static string SeparateName(string videoFileName, string language)
+    public static string SeparateName(string videoFileName, string language, SubtitleFormat format = SubtitleFormat.Srt)
     {
         var safe = new string(language.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.').ToArray());
-        return Path.GetFileNameWithoutExtension(videoFileName) + "." + (safe.Length == 0 ? "und" : safe) + ".srt";
+        return Path.GetFileNameWithoutExtension(videoFileName) + "." + (safe.Length == 0 ? "und" : safe) + (format == SubtitleFormat.Vtt ? ".vtt" : ".srt");
     }
 
     /// <summary>Plain WebVTT to SubRip. Tags are removed, times get a comma, cues are numbered. Used for subtitles that come from a stream manifest.</summary>

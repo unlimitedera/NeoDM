@@ -62,3 +62,5 @@ NativeBridge.cs | Invalid code. | protocol error, detail line only (refresh repo
 NativeBridge.cs | Missing state. | protocol error, detail line only (refresh report)
 NativeBridge.cs | Unknown state. | protocol error, detail line only (refresh report)
 NativeBridge.cs | Invalid address. | protocol error, detail line only (refresh report)
+YoutubeOptionsDialog.xaml | SRT | subtitle file format name, same in every language
+YoutubeOptionsDialog.xaml | VTT | subtitle file format name, same in every language

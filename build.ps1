@@ -82,7 +82,7 @@ if (-not $SkipTests) {
     Invoke-DotNet @('run','--project','src/NDM.NativeHost/NDM.NativeHost.csproj','--','--self-test')
     & npm ci --prefix tests --ignore-scripts --no-fund --no-audit
     if ($LASTEXITCODE -ne 0) { throw 'Extension test dependencies failed' }
-    & node --test tests/extension-tests.cjs tests/extension-advanced-tests.cjs tests/extension-v130-tests.cjs tests/extension-v132-tests.cjs tests/extension-v133-tests.cjs tests/extension-v142-tests.cjs tests/extension-v143-tests.cjs tests/extension-v145-tests.cjs tests/extension-v146-tests.cjs tests/extension-v147-tests.cjs tests/extension-v148-tests.cjs tests/extension-v151-tests.cjs tests/extension-v152-tests.cjs tests/extension-v153-tests.cjs tests/extension-v154-tests.cjs tests/extension-v154-cookie-tests.cjs tests/extension-v156-tests.cjs tests/extension-v157-tests.cjs tests/extension-v158-tests.cjs tests/extension-v159-tests.cjs tests/extension-v160-tests.cjs tests/extension-v160-streams-tests.cjs tests/extension-i18n-tests.cjs tests/extension-v171-tests.cjs tests/extension-v190-tests.cjs tests/extension-v1110-tests.cjs tests/extension-v1110-ribbon-tests.cjs tests/extension-v1140-tests.cjs tests/extension-v1162-tests.cjs tests/extension-v200-firefox-tests.cjs
+    & node --test tests/extension-tests.cjs tests/extension-advanced-tests.cjs tests/extension-v130-tests.cjs tests/extension-v132-tests.cjs tests/extension-v133-tests.cjs tests/extension-v142-tests.cjs tests/extension-v143-tests.cjs tests/extension-v145-tests.cjs tests/extension-v146-tests.cjs tests/extension-v147-tests.cjs tests/extension-v148-tests.cjs tests/extension-v151-tests.cjs tests/extension-v152-tests.cjs tests/extension-v153-tests.cjs tests/extension-v154-tests.cjs tests/extension-v154-cookie-tests.cjs tests/extension-v156-tests.cjs tests/extension-v157-tests.cjs tests/extension-v158-tests.cjs tests/extension-v159-tests.cjs tests/extension-v160-tests.cjs tests/extension-v160-streams-tests.cjs tests/extension-i18n-tests.cjs tests/extension-v171-tests.cjs tests/extension-v190-tests.cjs tests/extension-v1110-tests.cjs tests/extension-v1110-ribbon-tests.cjs tests/extension-v1140-tests.cjs tests/extension-v1162-tests.cjs tests/extension-v200-firefox-tests.cjs tests/extension-v210-facebook-tests.cjs tests/extension-v210-pair-tests.cjs tests/extension-v210-subs-tests.cjs
     if ($LASTEXITCODE -ne 0) { throw 'Extension tests failed' }
 }
 
@@ -103,7 +103,7 @@ foreach ($dll in 'NDM.Torrent.dll','MonoTorrent.Client.dll') {
 $bannedA = 'I' + 'DM'; $bannedB = 'Internet Download ' + 'Manager'; $bannedC = 'q' + 'bit'
 $banned = [regex]::new("\b$bannedA\b|$bannedB|$bannedC", 'IgnoreCase')
 $skipDirs = @('node_modules','bin','obj','artifacts','keys','.git','payload')
-$binaryExt = @('.png','.ico','.crx','.pdb','.zip','.msi','.pem','.exe','.dll','.pri','.nupkg','.bin','.pak')
+$binaryExt = @('.png','.ico','.crx','.pdb','.zip','.msi','.pem','.exe','.dll','.pri','.nupkg','.bin','.pak','.ttf')
 $firstParty = '^(NeoDM|NDM\.[A-Za-z.]*)\.(exe|dll)$'
 $hits = New-Object System.Collections.Generic.List[string]
 function Test-Bytes([string]$path) {

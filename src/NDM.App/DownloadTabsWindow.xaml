@@ -56,7 +56,7 @@
     </Style>
   </Window.Resources>
   <Grid>
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Border x:Name="StripBorder" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="6,6,6,0">
       <Grid x:Name="Strip" AutomationProperties.Name="{loc:T tabs.a11y.strip}">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -66,7 +66,13 @@
         <Button x:Name="AddButton" Grid.Column="3" Style="{StaticResource TabGlyphButton}" Width="30" Height="28" Margin="6,0,0,6" VerticalAlignment="Bottom" Click="Add_Click" ToolTip="{loc:T tabs.add}" AutomationProperties.Name="{loc:T tabs.add}"><Path Data="M6,0 L6,12 M0,6 L12,6" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ButtonBase}}" StrokeThickness="1.6" Width="12" Height="12" SnapsToDevicePixels="True"/></Button>
       </Grid>
     </Border>
-    <Border x:Name="ToolsBorder" Grid.Row="1" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8,4" Visibility="Collapsed">
+    <Border x:Name="QueueBand" Grid.Row="1" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="12,8" Visibility="Collapsed" AutomationProperties.Name="{loc:T queue.a11y.summary}">
+      <StackPanel>
+        <TextBlock x:Name="QueueSummaryText" TextWrapping="Wrap" Typography.NumeralAlignment="Tabular" AutomationProperties.LiveSetting="Polite"/>
+        <ProgressBar x:Name="QueueProgress" Height="6" Maximum="100" Margin="0,6,0,0" AutomationProperties.Name="{loc:T queue.a11y.summary}"/>
+      </StackPanel>
+    </Border>
+    <Border x:Name="ToolsBorder" Grid.Row="2" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8,4" Visibility="Collapsed">
       <DockPanel LastChildFill="False">
         <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" AutomationProperties.Name="{loc:T tabs.filter.a11y}">
           <ToggleButton x:Name="FilterAll" Style="{StaticResource TabFilterChip}" Content="{loc:T tabs.filter.all}" Click="Filter_Click" Tag="All" IsChecked="True"/>
@@ -77,6 +83,6 @@
         <Button x:Name="CloseCompletedButton" DockPanel.Dock="Right" Style="{StaticResource TabGlyphButton}" Height="24" Padding="8,0" Content="{loc:T tabs.close_completed}" Click="CloseCompleted_Click" Visibility="Collapsed"/>
       </DockPanel>
     </Border>
-    <ContentPresenter x:Name="Body" Grid.Row="2" Margin="0"/>
+    <ContentPresenter x:Name="Body" Grid.Row="3" Margin="0"/>
   </Grid>
 </Window>

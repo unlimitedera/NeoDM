@@ -31,10 +31,11 @@ public partial class MainWindow
     }
 
     /// <summary>Opens the Playlist dialog and adds one job per chosen video as one package.</summary>
-    public async Task<IReadOnlyList<DownloadJob>> OpenYoutubePlaylistAsync(string playlistUrl, DateTimeOffset? schedule = null)
+    public async Task<IReadOnlyList<DownloadJob>> OpenYoutubePlaylistAsync(string playlistUrl, DateTimeOffset? schedule = null, string? folder = null)
     {
         using var thumbnails = ThumbnailLoaderFactory is { } make ? make() : new ThumbnailLoader(App.StateDirectory, () => _settings.ProxyFor(ProxyPurpose.App));
         var dialog = new PlaylistOptionsDialog(playlistUrl, _settings.DownloadDirectory, _manager.Youtube, _settings, thumbnails: thumbnails, initialSchedule: schedule) { Owner = this };
+        if (folder is not null) dialog.PresetFolder(folder); // the "Save to" the user chose in Add download
         PlaylistDialogCreated?.Invoke(dialog);
         if (dialog.ShowDialog() != true || dialog.Requests.Count == 0) return Array.Empty<DownloadJob>();
         try { _saveSettings(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

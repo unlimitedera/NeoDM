@@ -473,6 +473,12 @@
   "vb_cant_save": {
     "message": "Can't save this video"
   },
+  "vb_debug_copied": {
+    "message": "Debug info copied"
+  },
+  "vb_debug_failed": {
+    "message": "Could not copy the debug info"
+  },
   "vb_choose": {
     "message": "Download ($COUNT$)",
     "placeholders": {
@@ -485,16 +491,16 @@
     "message": "Video + audio"
   },
   "vb_pair_short": {
-    "message": "2 files"
+    "message": "2 downloads"
   },
   "vb_pair_note": {
-    "message": "Saved as two files (video only and audio only). Joining them comes in a later version."
+    "message": "Two downloads, one after the other: first the video without sound, then the sound. NeoDM does not join them yet."
   },
   "vb_guess": {
     "message": "may be this video"
   },
   "vb_sent_pair": {
-    "message": "Video and audio sent as two files"
+    "message": "Video sent, the sound follows (two downloads)"
   },
   "vb_stream_disabled": {
     "message": "NeoDM cannot save this stream"
@@ -627,5 +633,62 @@
   },
   "subs_hint_dismiss": {
     "message": "Hide this note"
+  },
+  "ytsub_options": {
+    "message": "Subtitle options"
+  },
+  "ytsub_tab_whole": {
+    "message": "Whole video"
+  },
+  "ytsub_tab_with": {
+    "message": "With subtitles"
+  },
+  "ytsub_tab_only": {
+    "message": "Subtitles only"
+  },
+  "ytsub_whole_note": {
+    "message": "NeoDM opens the video and you choose the quality there."
+  },
+  "ytsub_language": {
+    "message": "Language"
+  },
+  "ytsub_format": {
+    "message": "File format"
+  },
+  "ytsub_loading": {
+    "message": "Getting the languages..."
+  },
+  "ytsub_none": {
+    "message": "This video has no subtitles."
+  },
+  "ytsub_unavailable": {
+    "message": "Pick the language in NeoDM after sending"
+  },
+  "ytsub_auto": {
+    "message": "auto"
+  },
+  "ytsub_with_note": {
+    "message": "The subtitles are added to the video."
+  },
+  "ytsub_only_note": {
+    "message": "Saves just the subtitle file."
+  },
+  "vb_fb_unfound": {
+    "message": "Could not find this video yet. Let it play for a few seconds and press again."
+  },
+  "vb_fb_unfound_debug": {
+    "message": "Could not find this video yet. Let it play for a few seconds and press again. Hold Shift and press to copy debug info."
+  },
+  "vb_fb_retry": {
+    "message": "Try again"
+  },
+  "vb_pair_short_one": {
+    "message": "1 file with sound"
+  },
+  "vb_pair_note_one": {
+    "message": "One download: NeoDM gets the video and its sound and joins them into one file."
+  },
+  "vb_sent_pair_one": {
+    "message": "Sent: video with sound, one file"
   }
 }

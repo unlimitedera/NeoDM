@@ -135,7 +135,7 @@ internal static class V2000S3Mirrors
         var done = Job(m, j.Id);
         Check(done.Status == "Completed" && File.ReadAllBytes(done.FilePath).SequenceEqual(data), "The file is complete and identical: " + done.Error);
         var firstB = b.LogOf("/f").Where(l => l.Range is not null && l.Range != "bytes=0-0").Select(l => long.Parse(l.Range!["bytes=".Length..l.Range!.IndexOf('-')])).OrderBy(x => x).First();
-        Check(firstB >= before, $"The mirror continued from the saved parts (it started at byte {firstB}, {before} were already there)");
+        Check(firstB >= before - DownloadManager.OverlapBytes, $"The mirror continued from the saved parts (it started at byte {firstB}, {before} were already there)");
         Check(a.LogOf("/f").Count(l => l.Range is not null && l.Range != "bytes=0-0") == 1, "The original was asked for its bytes once (no second start from zero)");
         Check(done.MirrorChoice == b.Url("/f") && done.MirrorUnverified, "The choice is kept and the file is marked unverified (no checksum published)");
     }

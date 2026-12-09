@@ -39,6 +39,7 @@ public partial class LinkGrabberWindow : Window
         Logic = new LinkGrabberLogic(manager, settings);
         Logic.RequestFilter = requests => AddGuard.FilterBatch(manager, requests, this);
         InitializeComponent(); WindowPlacements.Track(this, "LinkGrabber");
+        InitExplore();
         _view = CollectionViewSource.GetDefaultView(Logic.Entries); _view.Filter = Matches;
         LinksList.ItemsSource = _view;
         PackageBox.ItemsSource = settings.RecentPackageNames.ToList();
@@ -55,7 +56,7 @@ public partial class LinkGrabberWindow : Window
     {
         if (_closed) return;
         foreach (var e in Logic.Entries) e.RaiseLanguage();
-        FillQueues(); ShowSummary(); UpdateCounts();
+        FillQueues(); FillExploreTypes(); ShowSummary(); UpdateCounts();
     }
 
     // ---- parsing ----
@@ -228,7 +229,7 @@ public partial class LinkGrabberWindow : Window
     private void MakeRoom()
     {
         if (Layout is null || QueueRow is null || PackageHint is null) return;
-        double extra = (QueueRow.Visibility == Visibility.Visible ? 40 : 0) + (PackageHint.Visibility == Visibility.Visible ? 44 : 0);
+        double extra = (QueueRow.Visibility == Visibility.Visible ? 40 : 0) + (PackageHint.Visibility == Visibility.Visible ? 44 : 0) + (ExploreExpander?.IsExpanded == true ? ExploreExtraHeight : 0);
         Layout.MinHeight = BaseLayoutHeight + extra;
         double want = Layout.MinHeight + 80, screen = SystemParameters.WorkArea.Height - 20;
         if (IsLoaded && Height < want) Height = Math.Min(want, screen);
@@ -331,6 +332,7 @@ public partial class LinkGrabberWindow : Window
             YoutubeLinks = youtubeRows;
             var outcome = await Logic.AddSelectedAsync(CurrentDestination, start, CurrentPlan);
             Outcome = outcome;
+            if (FolderRadio.IsChecked == true) SaveToFolder.Remember(_settings, FolderBox.Text); // the same recent folders as Add download
             if (outcome.Package is { } package)
             {
                 _settings.RecentPackageNames = new[] { package }.Concat(_settings.RecentPackageNames.Where(n => !n.Equals(package, StringComparison.OrdinalIgnoreCase))).Take(25).ToList();

@@ -191,6 +191,43 @@ internal static class Program
         catch (Exception) { return null; }
     }
     static async Task<byte[]> TakeRefreshWatch(string pipeName) => await AskApp(new { action = RefreshWatchAction }, pipeName, 400) ?? EmptyRefresh;
+    /// <summary>2.1.0: the subtitle tracks of a YouTube video, asked of the running app (which runs the helper once and remembers the answer for a few minutes). Never starts the app; when nobody answers the extension gets a plain "no app" answer.</summary>
+    internal const string SubtitleTracksAction = "subtitle-tracks";
+    internal static readonly byte[] NoApp = JsonSerializer.SerializeToUtf8Bytes(new { ok = false, error = "no_app" });
+    internal static bool ValidLanguageTag(string value) => value.Length is >= 1 and <= 24 && System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,23}\z");
+    static async Task<byte[]> TakeSubtitleTracks(JsonElement root, string pipeName)
+    {
+        foreach (var p in root.EnumerateObject()) if (p.Name is not ("action" or "url" or "lang" or "extVersion")) throw new InvalidDataException();
+        string url = Field(root, "url", 200), lang = Field(root, "lang", 24);
+        try { url = NDM.Protocol.YoutubePageLink.Canonical(url); } catch (ArgumentException) { throw new InvalidDataException(); }
+        if (lang.Length > 0 && !ValidLanguageTag(lang)) lang = ""; // a bad browser language is dropped, the lookup goes on
+        var forward = new Dictionary<string, object> { ["action"] = SubtitleTracksAction, ["url"] = url };
+        if (lang.Length > 0) forward["lang"] = lang;
+        var answer = await AskApp(forward, pipeName, 400);
+        if (answer is null) return NoApp;
+        try { using var check = JsonDocument.Parse(answer); if (check.RootElement.ValueKind != JsonValueKind.Object || !check.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return NoApp; }
+        catch (JsonException) { return NoApp; }
+        return answer;
+    }
+    /// <summary>2.1.0: the optional <c>subs</c> field of a YouTube handoff: mode with or only, a language tag, auto, and srt or vtt. Returns null for anything else (the field is then dropped, the handoff is not refused).</summary>
+    internal static Dictionary<string, object>? ValidSubs(JsonElement root)
+    {
+        if (!root.TryGetProperty("subs", out var e) || e.ValueKind != JsonValueKind.Object) return null;
+        string? mode = null, lang = null, fmt = null; bool auto = false;
+        foreach (var p in e.EnumerateObject())
+        {
+            switch (p.Name)
+            {
+                case "mode" when p.Value.ValueKind == JsonValueKind.String: mode = p.Value.GetString(); break;
+                case "lang" when p.Value.ValueKind == JsonValueKind.String: lang = p.Value.GetString(); break;
+                case "fmt" when p.Value.ValueKind == JsonValueKind.String: fmt = p.Value.GetString(); break;
+                case "auto": if (p.Value.ValueKind is JsonValueKind.True or JsonValueKind.False) auto = p.Value.GetBoolean(); else return null; break;
+                default: return null;
+            }
+        }
+        if (mode is not ("with" or "only") || lang is null || !ValidLanguageTag(lang) || fmt is not ("srt" or "vtt")) return null;
+        return new Dictionary<string, object> { ["mode"] = mode, ["lang"] = lang, ["auto"] = auto, ["fmt"] = fmt };
+    }
     /// <summary>Strict check of a refresh report: a one-time code, one of four states, and for a fresh address only an http(s) address, printable identity fields and a bounded cookie.</summary>
     static async Task<byte[]> TakeRefreshReport(JsonElement root, string pipeName)
     {
@@ -315,10 +352,12 @@ internal static class Program
             string? pingBrowser = root.TryGetProperty("browser", out var pb) && pb.ValueKind == JsonValueKind.String && pb.GetString() is { } pbs && ValidBrowser(pbs) ? pbs : null;
             string? pingVersion = root.TryGetProperty("extVersion", out var pv) && pv.ValueKind == JsonValueKind.String && pv.GetString() is { } pvs && ValidVersion(pvs) ? pvs : null;
             await TellAppAsync(pingBrowser, pingVersion, callerId, pipeName);
+            // pair = true (2.1.0): this host accepts the optional audio field (a video-only file and its sound in ONE request, joined into one file by the app); an older host does not say so and the extension sends two requests.
             // browser = true (1.11.0): this host accepts the optional browser field, also in a YouTube handoff. An older host does not say so, and the extension then leaves the field out of that request.
-            return appVersion is null ? JsonSerializer.SerializeToUtf8Bytes(new { ok = true, host = "com.ndm.bridge", keepAlive = true, youtube = true, browser = true, playlist = true })
-                : JsonSerializer.SerializeToUtf8Bytes(new { ok = true, host = "com.ndm.bridge", keepAlive = true, youtube = true, browser = true, playlist = true, appVersion });
+            return appVersion is null ? JsonSerializer.SerializeToUtf8Bytes(new { ok = true, host = "com.ndm.bridge", keepAlive = true, youtube = true, browser = true, playlist = true, subs = true, pair = true })
+                : JsonSerializer.SerializeToUtf8Bytes(new { ok = true, host = "com.ndm.bridge", keepAlive = true, youtube = true, browser = true, playlist = true, subs = true, pair = true, appVersion });
         }
+        if (root.TryGetProperty("action", out var subtitleTracks) && subtitleTracks.GetString() == SubtitleTracksAction) return await TakeSubtitleTracks(root, pipeName);
         if (root.TryGetProperty("action", out var browserSites) && browserSites.GetString() == BrowserSitesAction) return TakeBrowserSites();
         if (root.TryGetProperty("action", out var refreshWatch) && refreshWatch.GetString() == RefreshWatchAction) return await TakeRefreshWatch(pipeName);
         if (root.TryGetProperty("action", out var refreshReport) && refreshReport.GetString() == RefreshReportAction) return await TakeRefreshReport(root, pipeName);
@@ -328,7 +367,7 @@ internal static class Program
         bool youtube = root.TryGetProperty("youtube", out var yt);
         bool playlist = root.TryGetProperty("playlist", out var pl); // 1.11.0, optional: the address is a playlist page; only valid together with youtube
         if (playlist && (!youtube || pl.ValueKind != JsonValueKind.True)) throw new InvalidDataException();
-        if (youtube && (yt.ValueKind != JsonValueKind.True || root.EnumerateObject().Any(p => p.Name is not ("url" or "youtube" or "playlist" or "extVersion" or "keepAlive" or "browser")))) throw new InvalidDataException();
+        if (youtube && (yt.ValueKind != JsonValueKind.True || root.EnumerateObject().Any(p => p.Name is not ("url" or "youtube" or "playlist" or "extVersion" or "keepAlive" or "browser" or "subs")))) throw new InvalidDataException();
         string url = Field(root,"url",MaxUrl), fileName = Field(root,"fileName",255), referer = Field(root,"referer"), cookie = Field(root,"cookie",32768), mime = Field(root,"mime",100);
         bool keepAlive = pending != null && root.TryGetProperty("keepAlive", out var ka) && ka.ValueKind == JsonValueKind.True;
         string extVersion = Field(root,"extVersion",24);
@@ -363,6 +402,15 @@ internal static class Program
         if (root.TryGetProperty("stream", out var sv) && sv.ValueKind != JsonValueKind.Null && !ValidStream(stream)) throw new InvalidDataException();
         if (stream.Length > 0) forward["stream"] = stream;
         if (stream.Length > 0 && ValidSubtitles(root) is { Count: > 0 } subtitles) forward["subtitles"] = subtitles; // only a stream capture carries them
+        // 2.1.0, optional: the sound track of a video-only file. Checked as strictly as the main address; an invalid one is dropped (the capture goes on as a plain file), never refused.
+        if (stream.Length == 0 && !youtube && root.TryGetProperty("audio", out var audioElement) && NDM.Protocol.PairAudioLink.FromJson(audioElement, url) is { } pairAudio)
+        {
+            var audioForward = new Dictionary<string, object> { ["url"] = pairAudio.Url };
+            if (pairAudio.Mime is { } am) audioForward["mime"] = am;
+            if (pairAudio.Size is { } asz) audioForward["size"] = asz;
+            if (pairAudio.NameBase is { } an) audioForward["name"] = an;
+            forward["audio"] = audioForward;
+        }
         if (noProbe) forward["noProbe"] = true; // the address came out of a form POST redirect and may be single use: the app must not request it to read the name
         if (youtube)
         {
@@ -405,6 +453,9 @@ internal static class Program
                 return Error("YouTube playlist handoff requires NeoDM 1.11.0 or newer. Restart NeoDM after updating.");
             if (browser.Length > 0 && capability.RootElement.TryGetProperty("browser", out var knowsBrowser) && knowsBrowser.ValueKind == JsonValueKind.True)
             { forward["browser"] = browser; payload = JsonSerializer.SerializeToUtf8Bytes(forward); }
+            // 2.1.0: the quick subtitle choice goes on only to an app that says it knows it; a bad value is dropped, never refused
+            if (!playlist && ValidSubs(root) is { } subs && capability.RootElement.TryGetProperty("subs", out var knowsSubs) && knowsSubs.ValueKind == JsonValueKind.True)
+            { forward["subs"] = subs; payload = JsonSerializer.SerializeToUtf8Bytes(forward); }
         }
         // The app shows an options dialog and replies only after the user decides. A keep-alive extension waits without a limit while the app stays
         // connected (pending frames tell it so); a failed app connection (pipe closed / error) ends the wait at once. Older extensions: 320 s, one reply.
@@ -567,6 +618,61 @@ internal static class Program
             if (notAnArray is not { } na || na.TryGetProperty("subtitles", out _)) return 1;
             var noStream = await Forwarded("{\"url\":\"https://example.org/a.mp4\",\"subtitles\":[" + many + "]}");
             if (noStream is not { } ns || ns.TryGetProperty("subtitles", out _)) return 1;
+            // 2.1.0, item 42: the ping says pair = true; a valid audio object is forwarded; an invalid one is dropped and the request still goes through as a plain file.
+            using (var pong = JsonDocument.Parse(await Handle(Encoding.UTF8.GetBytes("{\"action\":\"ping\"}"), new Config("hohmmojlhbkelkobobpkochpdempcihd", null), "NDM.PairPing." + Guid.NewGuid().ToString("N"))))
+                if (!pong.RootElement.TryGetProperty("pair", out var pairFlag) || pairFlag.ValueKind != JsonValueKind.True) return 1;
+            const string video = "https://video-a.fbcdn.net/v/t42/video.mp4";
+            var pairOk = await Forwarded("{\"url\":\"" + video + "\",\"audio\":{\"url\":\"https://video-a.fbcdn.net/v/t42/audio.mp4\",\"mime\":\"audio/mp4\",\"size\":123456,\"name\":\"My reel\"}}");
+            if (pairOk is not { } po || !po.TryGetProperty("audio", out var pa) || pa.GetProperty("url").GetString() != "https://video-a.fbcdn.net/v/t42/audio.mp4" || pa.GetProperty("mime").GetString() != "audio/mp4" || pa.GetProperty("size").GetInt64() != 123456 || pa.GetProperty("name").GetString() != "My reel") return 1;
+            var longUrl = "https://video-a.fbcdn.net/" + new string('a', 8200);
+            foreach (var badAudio in new[]
+            {
+                "{\"url\":\"ftp://video-a.fbcdn.net/a.mp4\"}", "{\"url\":\"javascript:alert(1)\"}", "{\"url\":\"https://evil.example.net/a.mp4\"}", "{\"url\":\"https://user:pw@video-a.fbcdn.net/a.mp4\"}",
+                "{\"url\":\"http://127.0.0.1/a.mp4\"}", "{\"url\":\"http://192.168.1.5/a.mp4\"}", "{\"url\":\"http://localhost/a.mp4\"}", "{\"url\":\"http://[::1]/a.mp4\"}", "{\"url\":\"https://video-a.fbcdn.net/a b.mp4\"}",
+                "{\"url\":\"" + longUrl + "\"}", "{\"url\":\"" + video + "\"}", "{\"url\":\"https://video-a.fbcdn.net/a.mp4\",\"size\":-5}", "{\"url\":\"https://video-a.fbcdn.net/a.mp4\",\"size\":\"big\"}",
+                "{\"url\":\"https://video-a.fbcdn.net/a.mp4\",\"mime\":\"text/html; <b>\"}", "{\"url\":\"https://video-a.fbcdn.net/a.mp4\",\"mime\":\"" + new string('a', 101) + "/b\"}", "{\"url\":\"https://video-a.fbcdn.net/a.mp4\",\"name\":\"" + new string('n', 121) + "\"}",
+                "{\"url\":\"https://video-a.fbcdn.net/a.mp4\",\"name\":\"a/b\"}", "{\"url\":\"https://video-a.fbcdn.net/a.mp4\",\"cookie\":\"x=1\"}", "{}", "\"https://video-a.fbcdn.net/a.mp4\"", "[1]", "7", "null",
+            })
+            {
+                var dropped = await Forwarded("{\"url\":\"" + video + "\",\"audio\":" + badAudio + "}");
+                if (dropped is not { } dr || dr.TryGetProperty("audio", out _) || dr.GetProperty("url").GetString() != video) return 1; // still accepted, never carries the bad field
+            }
+            var audioWithStream = await Forwarded("{\"url\":\"https://example.org/a.m3u8\",\"stream\":\"hls\",\"audio\":{\"url\":\"https://example.org/a.m4a\"}}");
+            if (audioWithStream is not { } aws || aws.TryGetProperty("audio", out _)) return 1;
+            async Task<JsonElement?> ForwardedYoutube(string json)
+            {
+                string name = "NDM.SubsHostFixture." + Guid.NewGuid().ToString("N");
+                using var download = new NamedPipeServerStream(name, PipeDirection.InOut, 2, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                using var probe = new NamedPipeServerStream(name, PipeDirection.InOut, 2, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                JsonElement? seen = null;
+                var serve = Task.Run(async () =>
+                {
+                    await download.WaitForConnectionAsync(); await probe.WaitForConnectionAsync();
+                    using var pr = new StreamReader(probe, Encoding.UTF8, false, 1024, true); await pr.ReadLineAsync();
+                    await probe.WriteAsync(Encoding.UTF8.GetBytes("{\"ok\":true,\"youtube\":true,\"subs\":true}\n")); await probe.FlushAsync();
+                    using var dr = new StreamReader(download, Encoding.UTF8, false, 1024, true);
+                    seen = JsonDocument.Parse((await dr.ReadLineAsync())!).RootElement.Clone();
+                    await download.WriteAsync(Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"cancelled\",\"cancelled\":true}\n")); await download.FlushAsync();
+                });
+                await Handle(Encoding.UTF8.GetBytes(json), new Config("hohmmojlhbkelkobobpkochpdempcihd", null), name, f => Task.CompletedTask);
+                await serve.WaitAsync(TimeSpan.FromSeconds(10)); return seen;
+            }
+            // 2.1.0, item 36: the quick subtitle choice travels with a YouTube page link; an invalid one is dropped, the handoff is not refused.
+            var withSubs = await ForwardedYoutube("{\"url\":\"https://www.youtube.com/watch?v=aqz-KE-bpKQ\",\"youtube\":true,\"keepAlive\":true,\"subs\":{\"mode\":\"only\",\"lang\":\"en\",\"auto\":true,\"fmt\":\"vtt\"}}");
+            if (withSubs is not { } ws || !ws.TryGetProperty("subs", out var wss) || wss.GetProperty("mode").GetString() != "only" || wss.GetProperty("lang").GetString() != "en" || !wss.GetProperty("auto").GetBoolean() || wss.GetProperty("fmt").GetString() != "vtt") return 21;
+            foreach (var badSubs in new[] { "{\"mode\":\"with\",\"lang\":\"en;x\",\"fmt\":\"srt\"}", "{\"mode\":\"video\",\"lang\":\"en\",\"fmt\":\"srt\"}", "{\"mode\":\"with\",\"lang\":\"en\",\"fmt\":\"ass\"}", "{\"mode\":\"with\",\"lang\":\"en\",\"fmt\":\"srt\",\"extra\":1}", "\"x\"", "[1]" })
+            {
+                var dropped = await ForwardedYoutube("{\"url\":\"https://www.youtube.com/watch?v=aqz-KE-bpKQ\",\"youtube\":true,\"keepAlive\":true,\"subs\":" + badSubs + "}");
+                if (dropped is not { } dr || dr.TryGetProperty("subs", out _) || dr.GetProperty("url").GetString() != "https://www.youtube.com/watch?v=aqz-KE-bpKQ") return 22;
+            }
+            if (!ValidLanguageTag("en") || !ValidLanguageTag("pt-BR") || !ValidLanguageTag("en-orig") || ValidLanguageTag("") || ValidLanguageTag("en;x") || ValidLanguageTag("a b") || ValidLanguageTag(new string('a', 25)) || ValidLanguageTag("-en")) return 23;
+            // The track list asks the running app; with no app the browser gets a plain "no_app" and the host starts nothing.
+            var lookup = await Handle(Encoding.UTF8.GetBytes("{\"action\":\"subtitle-tracks\",\"url\":\"https://www.youtube.com/watch?v=aqz-KE-bpKQ\",\"lang\":\"en\"}"), new Config("hohmmojlhbkelkobobpkochpdempcihd", null), "neodm-selftest-nobody-" + Guid.NewGuid().ToString("N"));
+            if (Encoding.UTF8.GetString(lookup) != Encoding.UTF8.GetString(NoApp)) return 24;
+            foreach (var badLookup in new[] { "{\"action\":\"subtitle-tracks\",\"url\":\"https://example.com/x\"}", "{\"action\":\"subtitle-tracks\",\"url\":\"https://www.youtube.com/watch?v=aqz-KE-bpKQ\",\"cookie\":\"a=b\"}", "{\"action\":\"subtitle-tracks\"}" })
+            {
+                try { await Handle(Encoding.UTF8.GetBytes(badLookup), new Config("hohmmojlhbkelkobobpkochpdempcihd", null), "neodm-selftest-nobody-" + Guid.NewGuid().ToString("N")); return 25; } catch (InvalidDataException) { }
+            }
             // A message captured from the real extension in a real browser by the smoke test (path in NDM_SELFTEST_CAPTURE) goes through the same door.
             if (Environment.GetEnvironmentVariable("NDM_SELFTEST_CAPTURE") is { Length: > 0 } capture && File.Exists(capture))
             {

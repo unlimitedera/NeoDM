@@ -30,7 +30,7 @@ public sealed partial class DownloadRow : INotifyPropertyChanged
     /// <summary>The text shown for a failure: for a web page sent instead of the file, the localized sentence built from the two sizes; otherwise the engine's message.</summary>
     public string? Error
     {
-        get => IsChecksum ? Loc.T("error.checksum") : IsHttpFailure ? (IsStream ? StreamMessages.ForStatus(ErrorStatus!.Value) : Loc.T(HttpFailureKey(ErrorStatus)!, ErrorStatus!.Value)) : OffersStream ? Loc.T("stream.detected") : StreamMessages.ForJob(ErrorCode, ErrorSegment, ErrorStatus) is { } streamText && Status == "Failed" ? streamText : IsWrongContent ? (ErrorRedirected ? Loc.T("error.wrong_content_redirect") : WrongContentText(ErrorReceivedBytes, ErrorExpectedBytes)) : IsDiskSpace ? DiskSpaceText : _error;
+        get => IsPairJoinFailure ? Loc.T(ErrorCode == DownloadManager.PairToolCode ? "error.pair_tool" : "error.pair_join") : IsChecksum ? Loc.T("error.checksum") : IsFtpFailure ? Loc.T("error." + ErrorCode!.Replace('-', '_')) : IsStalled ? Loc.T("error.stalled", ErrorStatus ?? 30) : IsNoAnswer ? Loc.T("error.no_answer", ErrorStatus ?? 30) : IsFileChanged ? Loc.T("error.file_changed") : IsHttpFailure ? (IsStream ? StreamMessages.ForStatus(ErrorStatus!.Value) : Loc.T(HttpFailureKey(ErrorStatus)!, ErrorStatus!.Value)) : OffersStream ? Loc.T("stream.detected") : StreamMessages.ForJob(ErrorCode, ErrorSegment, ErrorStatus) is { } streamText && Status == "Failed" ? streamText : IsWrongContent ? (ErrorRedirected ? Loc.T("error.wrong_content_redirect") : WrongContentText(ErrorReceivedBytes, ErrorExpectedBytes)) : IsDiskSpace ? DiskSpaceText : _error;
         private set => _error = value;
     }
     /// <summary>The engine's error category (for example "wrong-content"); null for an ordinary error.</summary>
@@ -45,7 +45,9 @@ public sealed partial class DownloadRow : INotifyPropertyChanged
     public bool IsHttpFailure => Status == "Failed" && ErrorCode == CompatibilityLadder.HttpStatusError && HttpFailureKey(ErrorStatus) is not null;
     /// <summary>The failure has the 'Open the page in the browser' action: a web page came instead of the file, or the server refused the request.</summary>
     /// <summary>2.0.0: the link probably expired (the server refused it) and the job knows its page: the 'Refresh link' action.</summary>
-    public bool OffersRefresh => Status == "Failed" && !IsStream && !IsYoutube && !IsTorrent && ErrorCode == CompatibilityLadder.HttpStatusError && RefreshLink.ExpiryStatus(ErrorStatus) && RefreshLink.CleanPage(PageUrl) is not null;
+    public bool OffersRefresh => Status == "Failed" && !IsStream && !IsYoutube && !IsTorrent && !IsPair && ErrorCode == CompatibilityLadder.HttpStatusError && RefreshLink.ExpiryStatus(ErrorStatus) && RefreshLink.CleanPage(PageUrl) is not null;
+    /// <summary>2.1.0: a plain HTTP download that is not finished can be given a new address (Change link).</summary>
+    public bool CanChangeLink => !IsTorrent && !IsStream && !IsYoutube && !IsFtp && !IsPair && !IsComplete && Status != "Processing";
     public bool OffersBrowser => (IsWrongContent && !StreamDetected) || (IsHttpFailure && !IsStream);
     // Streaming downloads (1.6.0).
     /// <summary>HLS or DASH for a streaming download; None for an ordinary file.</summary>
@@ -72,7 +74,22 @@ public sealed partial class DownloadRow : INotifyPropertyChanged
     public bool IsDiskSpace => Status == "Failed" && ErrorCode == DownloadManager.DiskSpaceCode && ErrorExpectedBytes is > 0 && _error is not null && System.Text.RegularExpressions.Regex.IsMatch(_error, @"disk space on [^:\s]+:?");
     private string DiskSpaceText => Loc.T("error.disk_space", System.Text.RegularExpressions.Regex.Match(_error ?? "", @"disk space on ([^:\s]+:?)").Groups[1].Value, Loc.Size(ErrorExpectedBytes ?? 0), Loc.Size(ErrorReceivedBytes ?? 0));
     public bool IsChecksum => Status == "Failed" && ErrorCode == DownloadManager.ChecksumCode;
-    public bool ErrorIsLocalized => IsChecksum || IsDiskSpace || OffersBrowser || OffersStream || (Status == "Failed" && (StreamMessages.ForJob(ErrorCode, ErrorSegment, ErrorStatus) is not null || (IsHttpFailure && IsStream)));
+    /// <summary>2.1.0: an FTP server refused the login, did not have the file, would not make a secure connection, was busy, or answered unexpectedly.</summary>
+    public bool IsFtpFailure => Status == "Failed" && ErrorCode is "ftp-login" or "ftp-notfound" or "ftp-tls" or "ftp-busy" or "ftp-protocol";
+    /// <summary>2.1.0: the server stopped sending data (or stopped answering) and the automatic retries ran out; the sentence names the seconds waited.</summary>
+    public bool IsStalled => Status == "Failed" && ErrorCode == DownloadManager.StalledCode && ErrorStatus is > 0;
+    public bool IsNoAnswer => Status == "Failed" && ErrorCode == DownloadManager.NoAnswerCode && ErrorStatus is > 0;
+    /// <summary>2.1.0: the address now serves a different file than the saved parts belong to; the user agrees to start over.</summary>
+    public bool IsFileChanged => Status is "Failed" or "Paused" && ErrorCode == DownloadManager.FileChangedCode;
+    /// <summary>2.1.0: the details offer 'Start over' (the saved parts are deleted only after the click).</summary>
+    public bool OffersStartOver => IsFileChanged;
+    /// <summary>2.1.0: a plain note about the last run (code <c>part-mismatch</c>: part N did not match the server and is fetched again); null when there is none.</summary>
+    public string? NoticeCode { get; private set; }
+    public int NoticeNumber { get; private set; }
+    public string? NoticeText => NoticeCode == "part-mismatch" ? Loc.T("progress.notice.part_mismatch", NoticeNumber) : null;
+    /// <summary>2.1.0: the two halves of a pair are saved but could not be joined; Resume tries the join again.</summary>
+    public bool IsPairJoinFailure => Status == "Failed" && ErrorCode is DownloadManager.PairJoinCode or DownloadManager.PairToolCode;
+    public bool ErrorIsLocalized => IsPairJoinFailure || IsChecksum || IsFtpFailure || IsDiskSpace || IsStalled || IsNoAnswer || IsFileChanged || OffersBrowser || OffersStream || (Status == "Failed" && (StreamMessages.ForJob(ErrorCode, ErrorSegment, ErrorStatus) is not null || (IsHttpFailure && IsStream)));
     public bool OffersStream => Status == "Failed" && ErrorCode == ContentGuard.WrongContent && StreamDetected && !IsStream;
     public string PiecesText => Loc.T("stream.pieces", SegmentsDone, SegmentsTotal);
     public string StreamBadge => Loc.T("stream.badge");
@@ -145,7 +162,7 @@ public sealed partial class DownloadRow : INotifyPropertyChanged
         }
     }
     /// <summary>Which status colour token the row uses (Completed, Downloading, Paused, Failed, Queued, Seeding); the Status column picks Status{Kind}Brush from the active theme.</summary>
-    public string StatusKind => IsTorrent && Status == "Seeding" ? "Seeding" : Status.Equals("Completed", StringComparison.OrdinalIgnoreCase) ? "Completed" : Status switch
+    public string StatusKind => IsTorrent && Status == "Seeding" ? "Seeding" : ChecksumProblem ? "Failed" : Status.Equals("Completed", StringComparison.OrdinalIgnoreCase) ? "Completed" : Status switch
     {
         "Downloading" or "Processing" or "Connecting" or "Checking" => "Downloading",
         "Paused" or "Stopped" or "Canceled" => "Paused",
@@ -155,8 +172,8 @@ public sealed partial class DownloadRow : INotifyPropertyChanged
     /// <summary>A failed job that the Resume action can retry; the Status column then offers the retry on click.</summary>
     public bool CanRetryFromStatus => Status == "Failed" && CanResume && !IsWrongContent && !OffersStream;
     /// <summary>Text of the Status column: the plain status, or the status with the retry hint.</summary>
-    public string StatusDisplay => CanRetryFromStatus ? Loc.T("row.failed_retry") : StatusText;
-    public string StatusTip => CanRetryFromStatus ? Loc.T("row.failed_retry_tip") : "";
+    public string StatusDisplay => CanRetryFromStatus ? Loc.T("row.failed_retry") : ChecksumText is { } checksum ? StatusText + "  ·  " + checksum : StatusText;
+    public string StatusTip => CanRetryFromStatus ? Loc.T("row.failed_retry_tip") : OffersChecksumChoice ? Loc.T("checksum.menu") : "";
     public Brush StatusBrush => (Brush?)Application.Current?.TryFindResource("Status" + StatusKind + "Brush") ?? Brushes.Gray;
     public DownloadRow(DownloadJob job) { Id = job.Id; Update(job); }
     /// <summary>Returns true only when observable snapshot values change.</summary>
@@ -165,16 +182,16 @@ public sealed partial class DownloadRow : INotifyPropertyChanged
         if (job.Id != Id) throw new ArgumentException("Snapshot belongs to another download.", nameof(job));
         var speed = double.IsFinite(job.SpeedBytesPerSecond) ? Math.Max(0, job.SpeedBytesPerSecond) : 0;
         var progress = double.IsFinite(job.Progress) ? Math.Clamp(job.Progress, 0, 100) : 0;
-        bool changed = ServerDiffers(job) || QueueId != job.QueueId || Package != job.Package || IsYoutube != job.IsYoutube || TotalBytesEstimated != job.TotalBytesEstimated || YoutubePhase != job.YoutubePhase || Referer != job.Referer || AddedAt != job.AddedAt || Url != job.Url || FileName != job.FileName || FilePath != job.FilePath || Status != job.Status || _error != job.Error || ErrorCode != job.ErrorCode || ErrorStatus != job.ErrorStatus || Attempts != job.Attempts || ErrorReceivedBytes != job.ErrorReceivedBytes || ErrorExpectedBytes != job.ErrorExpectedBytes || ErrorRedirected != job.ErrorRedirected || ScheduledAt != job.ScheduledAt || TotalBytes != job.TotalBytes || DownloadedBytes != job.DownloadedBytes || Speed != speed || Progress != progress || RemainingTime != job.RemainingTime || ResumeSupported != job.ResumeSupported || ActiveConnectionCount != job.ActiveConnectionCount || ConnectionLimit != job.ConnectionLimit || !Segments.SequenceEqual(job.Segments)
+        bool changed = ServerDiffers(job) || ChecksumDiffers(job) || DatesDiffer(job) || QueueId != job.QueueId || Package != job.Package || IsYoutube != job.IsYoutube || TotalBytesEstimated != job.TotalBytesEstimated || YoutubePhase != job.YoutubePhase || Referer != job.Referer || AddedAt != job.AddedAt || Url != job.Url || FileName != job.FileName || FilePath != job.FilePath || NoticeCode != job.NoticeCode || NoticeNumber != job.NoticeNumber || Status != job.Status || _error != job.Error || ErrorCode != job.ErrorCode || ErrorStatus != job.ErrorStatus || Attempts != job.Attempts || NoticeCode != job.NoticeCode || NoticeNumber != job.NoticeNumber || ErrorReceivedBytes != job.ErrorReceivedBytes || ErrorExpectedBytes != job.ErrorExpectedBytes || ErrorRedirected != job.ErrorRedirected || ScheduledAt != job.ScheduledAt || TotalBytes != job.TotalBytes || DownloadedBytes != job.DownloadedBytes || Speed != speed || Progress != progress || RemainingTime != job.RemainingTime || ResumeSupported != job.ResumeSupported || ActiveConnectionCount != job.ActiveConnectionCount || ConnectionLimit != job.ConnectionLimit || !Segments.SequenceEqual(job.Segments)
             || Stream != job.Stream || SegmentsDone != job.SegmentsDone || SegmentsTotal != job.SegmentsTotal || StreamNote != job.StreamNote || StreamPhase != job.StreamPhase || StreamDetected != job.StreamDetected || DetectedStream != job.DetectedStream || ErrorSegment != job.ErrorSegment || !AdditionalFiles.SequenceEqual(job.AdditionalFiles);
         if (!changed) return false;
         IsYoutube = job.IsYoutube; TotalBytesEstimated = job.TotalBytesEstimated; YoutubePhase = job.YoutubePhase;
         Url = job.Url; FileName = job.FileName; FilePath = job.FilePath; Status = job.Status; Referer = job.Referer; PageUrl = job.PageUrl; Package = job.Package; QueueId = job.QueueId; AddedAt = job.AddedAt;
         TotalBytes = job.TotalBytes; DownloadedBytes = job.DownloadedBytes; Speed = speed; Progress = progress;
-        Error = job.Error; ErrorCode = job.ErrorCode; ErrorStatus = job.ErrorStatus; Attempts = job.Attempts; ErrorReceivedBytes = job.ErrorReceivedBytes; ErrorExpectedBytes = job.ErrorExpectedBytes; ErrorRedirected = job.ErrorRedirected; ScheduledAt = job.ScheduledAt; RemainingTime = job.RemainingTime; ResumeSupported = job.ResumeSupported;
+        NoticeCode = job.NoticeCode; NoticeNumber = job.NoticeNumber; Error = job.Error; ErrorCode = job.ErrorCode; ErrorStatus = job.ErrorStatus; Attempts = job.Attempts; NoticeCode = job.NoticeCode; NoticeNumber = job.NoticeNumber; ErrorReceivedBytes = job.ErrorReceivedBytes; ErrorExpectedBytes = job.ErrorExpectedBytes; ErrorRedirected = job.ErrorRedirected; ScheduledAt = job.ScheduledAt; RemainingTime = job.RemainingTime; ResumeSupported = job.ResumeSupported;
         ActiveConnectionCount = job.ActiveConnectionCount; ConnectionLimit = job.ConnectionLimit; Segments = job.Segments.ToArray();
         Stream = job.Stream; SegmentsDone = job.SegmentsDone; SegmentsTotal = job.SegmentsTotal; StreamNote = job.StreamNote; StreamPhase = job.StreamPhase; StreamDetected = job.StreamDetected; DetectedStream = job.DetectedStream; ErrorSegment = job.ErrorSegment; AdditionalFiles = job.AdditionalFiles.ToArray();
-        ApplyServer(job);
+        ApplyServer(job); ApplyChecksum(job); ApplyDates(job);
         RetargetDisplay();
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
         return true;
@@ -189,7 +206,7 @@ public sealed partial class DownloadRow : INotifyPropertyChanged
 public sealed record DownloadSegmentRow(int Number, DownloadSegmentSnapshot Snapshot, bool JobRunning = false)
 {
     public string Downloaded => Snapshot.DownloadedBytes > 0 || Snapshot.IsActive ? DownloadRow.FormatBytes(Snapshot.DownloadedBytes) : "";
-    public string Info => Snapshot.IsActive ? Loc.T("segment.receiving") : Snapshot.Length > 0 && Snapshot.DownloadedBytes >= Snapshot.Length ? Loc.T("segment.complete") : JobRunning ? Loc.T("segment.connecting") : Loc.T("segment.disconnected");
+    public string Info => Snapshot.Reason is { } reason ? Loc.T("segment.reason." + reason.Replace('-', '_')) : Snapshot.IsActive ? Loc.T("segment.receiving") : Snapshot.Length > 0 && Snapshot.DownloadedBytes >= Snapshot.Length ? Loc.T("segment.complete") : JobRunning ? Loc.T("segment.connecting") : Loc.T("segment.disconnected");
     public string Range => Snapshot.Length > 0 ? Loc.T("segment.range", Snapshot.Start, Snapshot.Start + Snapshot.Length - 1) : Loc.T("row.unknown");
     public string Bytes => $"{DownloadRow.FormatBytes(Snapshot.DownloadedBytes)} / {DownloadRow.FormatBytes(Snapshot.Length)}";
     public double Progress => Snapshot.Length > 0 ? Math.Clamp(100d * Snapshot.DownloadedBytes / Snapshot.Length, 0, 100) : 0;

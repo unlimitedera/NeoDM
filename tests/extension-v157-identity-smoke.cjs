@@ -33,9 +33,9 @@ const windows = () => { const r = spawnSync('powershell', ['-NoProfile', '-File'
     console.log('browser:', exe, product, process.env.NEODM_HEADLESS === '1' ? '(new headless)' : '(headed, off screen)');
     const loaded = await call('Extensions.loadUnpacked', { path: extDir });
     check('extension loaded under the manifest-key ID', loaded.id === EXT_ID, loaded.id);
-    let sw; for (let i = 0; i < 50 && !sw; i++) { sw = (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && /^chrome-extension:\/\/[a-p]{32}\/background\.js$/.test(t.url)); if (!sw) await sleep(200); }
+    let sw; for (let i = 0; i < 50 && !sw; i++) { sw = (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url === `chrome-extension://${loaded.id}/background.js`); if (!sw) await sleep(200); }
     if (!sw) throw new Error('no service worker');
-    const swS = await attach(sw.targetId), inSw = e => evalIn(swS, e);
+    const swS = await attach(sw.targetId), inSw = e => evalIn(swS, e); await require('./helpers/ext-safety.cjs').guardWorker(inSw, loaded.id);
     await inSw(`(() => {
       globalThis.__native = []; globalThis.__heldMax = 0;
       native = async req => { __native.push(req); if (req.action === 'browser-sites') return { ok: true, sites: [] }; if (req.action === 'ping') return { ok: true, host: 'com.ndm.bridge' }; return { ok: true, id: 'stub-job' }; };

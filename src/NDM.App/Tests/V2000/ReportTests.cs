@@ -116,7 +116,7 @@ internal static partial class V2000Tests
         var file = CrashLog.Record(state, Deep(10), "test");
         Check(file is not null && new FileInfo(file).Length <= 16 * 1024 + 4, "the crash note stays small even for a huge message and a deep chain");
         var text = File.ReadAllText(file!);
-        Check(!text.Contains("evil.example") && !text.Contains("sig=1") && !text.Contains(Environment.UserName, StringComparison.OrdinalIgnoreCase) && text.Contains("NeoDM 2.0.0 closed unexpectedly") && text.Contains("Windows:"), "it names the version and Windows, with links and the user name removed");
+        Check(!text.Contains("evil.example") && !text.Contains("sig=1") && !text.Contains(Environment.UserName, StringComparison.OrdinalIgnoreCase) && text.Contains("NeoDM " + AboutInfo.Version + " closed unexpectedly") && text.Contains("Windows:"), "it names the version and Windows, with links and the user name removed");
         Check(CrashLog.Record(state, Deep(10), "again") is null && CrashLog.Files(state).Count() == 1, "the same crash reported by two handlers is written once");
         var first = CrashLog.TakePending(state);
         Check(first is not null && first.File == Path.GetFileName(file) && CrashLog.TakePending(state) is null, "the offer is taken once");

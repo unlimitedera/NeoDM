@@ -89,7 +89,7 @@ public partial class App : Application
                 onCaptchaWatch: () => CaptchaAutoHub.WatchList?.Invoke() ?? Array.Empty<NativeBridge.CaptchaWatchEntry>(),
                 onCaptchaReport: report => CaptchaAutoHub.Report?.Invoke(report) ?? false,
                 onRefreshWatch: () => RefreshLinkHub.Watch.List(), onRefreshReport: report => RefreshLinkHub.Watch.Report(report))
-            { OnPipeNameTaken = ex => HandlePipeNameTaken(ex, startup: true) };
+            { OnPipeNameTaken = ex => HandlePipeNameTaken(ex, startup: true), OnSubtitleTracks = SubtitleTracksFor };
             _bridge.Start();
             SetUpWatchdog(window);
             window.NeoBrowserSink = HandleBrowserDownload; // downloads and videos found in the NeoDM browser use the normal capture dialogs
@@ -177,6 +177,16 @@ public partial class App : Application
     }
 
     /// <summary>Called on a background thread by the watchdog when the listener stopped answering.</summary>
+    private QuickSubtitleLookup? _subtitleLookup;
+    /// <summary>2.1.0: the browser asks which subtitle tracks a YouTube video has. The helper is asked once and the answer is kept for a few minutes; null while it is still working.</summary>
+    private Task<IReadOnlyList<QuickSubtitleTrack>?> SubtitleTracksFor(string url, string? language, CancellationToken cancellation)
+    {
+        var manager = _manager;
+        if (manager is null) return Task.FromResult<IReadOnlyList<QuickSubtitleTrack>?>(Array.Empty<QuickSubtitleTrack>());
+        _subtitleLookup ??= new QuickSubtitleLookup((u, c) => manager.Youtube.ListSubtitlesAsync(u, c));
+        return _subtitleLookup.TracksAsync(url, language, TimeSpan.FromSeconds(4), cancellation);
+    }
+
     private Task<bool> RecreateListenerAsync()
     {
         var old = _bridge;
@@ -184,7 +194,7 @@ public partial class App : Application
             onCaptchaWatch: () => CaptchaAutoHub.WatchList?.Invoke() ?? Array.Empty<NativeBridge.CaptchaWatchEntry>(),
             onCaptchaReport: report => CaptchaAutoHub.Report?.Invoke(report) ?? false,
                 onRefreshWatch: () => RefreshLinkHub.Watch.List(), onRefreshReport: report => RefreshLinkHub.Watch.Report(report))
-        { OnListenerFault = old?.OnListenerFault, OnPipeNameTaken = ex => HandlePipeNameTaken(ex, startup: false) };
+        { OnListenerFault = old?.OnListenerFault, OnPipeNameTaken = ex => HandlePipeNameTaken(ex, startup: false), OnSubtitleTracks = SubtitleTracksFor };
         old?.Dispose();
         fresh.Start();
         _bridge = fresh;
@@ -294,12 +304,26 @@ public partial class App : Application
                         showProgress: id => { if (MainWindow is MainWindow w) w.ShowCapturedProgress(id); }, captured: id => _wrongContent?.Captured(id));
                     return;
                 }
-                var dialog = new DownloadOptionsDialog(request.Url, request.FileName, request.Referer, request.Cookie, Settings.DownloadDirectory, request.Mime,
+                // 2.1.0: a Facebook post, reel or video PAGE address from the extension is never saved as a file (it would be the HTML page, often named '.bin').
+                if (!request.FromNeoBrowser && (request.ExtVersion is not null || request.ExtId is not null) && NDM.Protocol.PairAudioLink.IsFacebookPage(request.Url))
+                {
+                    var refusal = Loc.T("capture.facebook_page");
+                    if (MainWindow is MainWindow notified) notified.Notice.Text = refusal;
+                    request.Respond(new NativeBridge.BrowserDownloadResponse(false, null, refusal));
+                    return;
+                }
+                // 2.1.0 (item 42): a video-only file with its sound track: one dialog, both tracks, one joined file. A sound address on this computer or the home network is dropped.
+                var pairAudio = request.Audio;
+                if (pairAudio is not null && await PrivateNetwork.IsPrivateUrlAsync(pairAudio.Url)) pairAudio = null;
+                var pairName = pairAudio is null ? request.FileName : PairName(request.FileName);
+                var dialog = new DownloadOptionsDialog(request.Url, pairName, request.Referer, request.Cookie, Settings.DownloadDirectory, pairAudio is null ? request.Mime : "video/mp4",
                     // A redirect target that came out of a form POST (or looks like a token address) may be single use: no extra request to read the name, the browser's file name is used.
-                    request.NoProbe || NativeBridge.LooksLikeTokenUrl(request.Url) ? null : ct => manager.ProbeNameAsync(new DownloadRequest(request.Url, null, request.Referer, request.Cookie, UserAgent: request.UserAgent, Accept: request.Accept, AcceptLanguage: request.AcceptLanguage), ct),
+                    // A pair is not probed either: its name comes from the page and its two addresses are signed media links.
+                    pairAudio is not null || request.NoProbe || NativeBridge.LooksLikeTokenUrl(request.Url) ? null : ct => manager.ProbeNameAsync(new DownloadRequest(request.Url, null, request.Referer, request.Cookie, UserAgent: request.UserAgent, Accept: request.Accept, AcceptLanguage: request.AcceptLanguage), ct),
                     fileName => CategoryHelper.GetDownloadPath(fileName, Settings, request.Url, request.Referer), request.Size, (request.UserAgent, request.Accept, request.AcceptLanguage));
                 dialog.PageUrl = request.PageUrl;
-                if (!request.FromNeoBrowser) dialog.OfferHandBack(); // a captured download can always go back to the browser, which restarts it exactly once (not the NeoDM browser's own downloads)
+                if (pairAudio is not null) dialog.ShowPair(pairAudio);
+                if (!request.FromNeoBrowser && pairAudio is null) dialog.OfferHandBack(); // a pair has no single browser download to hand back // a captured download can always go back to the browser, which restarts it exactly once (not the NeoDM browser's own downloads)
                 // The page chose this address: an internal one (this computer, the home network) gets a visible warning line. Never blocks.
                 _ = PrivateNetwork.IsPrivateUrlAsync(request.Url).ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result) Dispatcher.BeginInvoke(new Action(dialog.ShowPrivateNetworkWarning)); }, TaskScheduler.Default);
                 // The wait for the user is unbounded; if the browser side goes away meanwhile the dialog says so and can no longer add a duplicate.
@@ -353,6 +377,15 @@ public partial class App : Application
                 request.Respond(new NativeBridge.BrowserDownloadResponse(false, null, ex.Message));
             }
         });
+    }
+
+    /// <summary>2.1.0: the name of the joined file: the page's name without the 'video only' words the older extension added, ending in .mp4.</summary>
+    internal static string? PairName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var stem = System.IO.Path.GetFileNameWithoutExtension(name.Trim());
+        stem = System.Text.RegularExpressions.Regex.Replace(stem, @"\s*\((video only|audio only)\)\s*$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+        return stem.Length == 0 ? null : stem + ".mp4";
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -168,5 +168,6 @@ public partial class MainWindow
             else if (!expandKey && AllItem.IsExpanded) { AllItem.IsExpanded = false; e.Handled = true; }
         }
         else if (current?.Tag is string tag && tag.StartsWith(CategoryTree.FilterPrefix, StringComparison.Ordinal) && !expandKey) { Navigation.SelectedItem = AllItem; AllItem.Focus(); e.Handled = true; }
+        else if (HandleQueueTreeKey(current, expandKey)) e.Handled = true;
     }
 }

@@ -43,7 +43,7 @@ public partial class DownloadProgressView
         MirrorGate.Due(false); RefreshMirrors(true);
     }
 
-    private static bool OffersMirrors(DownloadRow row) => !row.IsTorrent && !row.IsStream && !row.IsYoutube && (row.Status != "Completed" || row.Sources.Count > 0);
+    private static bool OffersMirrors(DownloadRow row) => !row.IsTorrent && !row.IsStream && !row.IsYoutube && !row.IsFtp && !row.IsPair && (row.Status != "Completed" || row.Sources.Count > 0);
 
     /// <summary>Shows or hides the section, rebuilds the list when something changed, and asks for fresh connect times when they are due.</summary>
     private void RefreshMirrors(bool force = false)

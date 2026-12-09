@@ -148,7 +148,7 @@
             <Button x:Name="BulkButton" Content="{loc:T main.btn.import_urls}" Click="Bulk_Click" Style="{StaticResource SidebarCommand}" local:NavIcon.Data="{StaticResource IconUpload}" ToolTip="{Binding Content, RelativeSource={RelativeSource Self}}"/>
             <Button x:Name="ResumeAllButton" MinHeight="36" Content="{loc:T main.menu.resume_all_paused}" Click="ResumeAll_Click" Style="{StaticResource SidebarCommand}" local:NavIcon.Data="{StaticResource IconResume}" ToolTip="{Binding Content, RelativeSource={RelativeSource Self}}"/>
           </StackPanel>
-          <local:NavListBox x:Name="Navigation" Style="{StaticResource {x:Type ListBox}}" SelectionChanged="FilterChanged" ItemContainerStyle="{StaticResource NavItem}" AutomationProperties.Name="{loc:T main.a11y.download_status_filters}">
+          <local:NavListBox x:Name="Navigation" MaxWidth="243" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Style="{StaticResource {x:Type ListBox}}" SelectionChanged="FilterChanged" ItemContainerStyle="{StaticResource NavItem}" AutomationProperties.Name="{loc:T main.a11y.download_status_filters}">
             <local:NavTreeItem Tag="All" local:NavIcon.Data="{StaticResource IconDownloads}" IsSelected="True">
               <TextBlock Text="{loc:T main.text.all_downloads}"/>
             </local:NavTreeItem>
@@ -193,11 +193,13 @@
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="230"/>
           </Grid.ColumnDefinitions>
           <TextBlock x:Name="Heading" Text="{loc:T main.text.all_downloads}" FontWeight="SemiBold" VerticalAlignment="Center"/>
           <TextBlock x:Name="CountLabel" Grid.Column="1" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="12,0"/>
-          <TextBox x:Name="Search" Grid.Column="2" TextChanged="SearchChanged" MinHeight="30" Padding="8,4" ToolTip="{loc:T main.tip.search_file_names_or_urls_ctrl}" AutomationProperties.Name="{loc:T main.a11y.search_downloads}"/>
+          <ToggleButton x:Name="GroupByDayChip" Grid.Column="2" Style="{StaticResource ChoiceChip}" Content="{loc:T list.chip.group_by_day}" Click="GroupByDay_Click" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="{loc:T list.tip.group_by_day}" AutomationProperties.Name="{loc:T list.menu.group_by_day}"/>
+          <TextBox x:Name="Search" Grid.Column="3" TextChanged="SearchChanged" MinHeight="30" Padding="8,4" ToolTip="{loc:T main.tip.search_file_names_or_urls_ctrl}" AutomationProperties.Name="{loc:T main.a11y.search_downloads}"/>
         </Grid>
         <Border DockPanel.Dock="Top" x:Name="BulkBar" Visibility="Collapsed" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource ControlRadius}" Padding="8,4" Margin="0,0,0,8" AutomationProperties.Name="{loc:T main.a11y.bulk_bar}" AutomationProperties.LiveSetting="Polite">
           <Border.LayoutTransform><ScaleTransform x:Name="BulkScale" ScaleY="0"/></Border.LayoutTransform>
@@ -264,7 +266,7 @@
                 <MenuItem x:Name="CtxResume" Header="{loc:T main.menu.resume_now}" Click="ContextResume_Click"/>
                 <MenuItem x:Name="CtxQueue" Header="{loc:T main.menu.add_to_queue}" Click="ContextQueue_Click"/>
                 <MenuItem x:Name="CtxStop" Header="{loc:T main.menu.s_top_pause}" Click="ContextStop_Click"/>
-                <MenuItem x:Name="CtxRefreshUrl" Header="{loc:T main.menu.re_fresh_address}" Click="ContextRefreshUrl_Click"/>
+                <MenuItem x:Name="CtxRefreshUrl" Header="{loc:T changelink.btn}" Click="ContextRefreshUrl_Click"/>
                 <MenuItem x:Name="CtxRedownload" Header="{loc:T main.menu.redo_wnload}" Click="ContextRedownload_Click"/>
                 <Separator/>
                 <MenuItem x:Name="CtxMoveQueue" Header="{loc:T queue.menu.move_to}"><MenuItem Header="-"/></MenuItem>
@@ -351,7 +353,7 @@
                 </GridViewColumn>
                 <GridViewColumn Width="76" DisplayMemberBinding="{Binding Remaining}">
                   <GridViewColumn.Header>
-                    <GridViewColumnHeader Content="{loc:T main.btn.remaining}" Tag="RemainingTime" Click="Sort_Click"/>
+                    <GridViewColumnHeader Content="{loc:T main.btn.remaining}" Tag="RemainingSort" Click="Sort_Click"/>
                   </GridViewColumn.Header>
                 </GridViewColumn>
                 <GridViewColumn Width="72" DisplayMemberBinding="{Binding SpeedText}">
@@ -361,7 +363,7 @@
                 </GridViewColumn>
                 <GridViewColumn x:Name="ServerColumn" Width="0">
                   <GridViewColumn.Header>
-                    <GridViewColumnHeader Content="{loc:T main.col.server}" Tag="ServerText" Click="Sort_Click"/>
+                    <GridViewColumnHeader Content="{loc:T main.col.server}" Tag="ServerSort" Click="Sort_Click"/>
                   </GridViewColumn.Header>
                   <GridViewColumn.CellTemplate>
                     <DataTemplate><TextBlock Text="{Binding ServerText}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ServerText}"/></DataTemplate>

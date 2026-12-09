@@ -75,7 +75,7 @@ public static class DiagnosticsReport
         ["ProxyPasswordProtected"] = "<removed>", ["ProxyUsername"] = "<removed>", ["ProxyHost"] = "<removed>", ["RunProgramPath"] = "<removed>", ["RunProgramArguments"] = "<removed>",
         ["DownloadDirectory"] = "<folder>", ["TemporaryFolder"] = "<folder>", ["TorrentDownloadDirectory"] = "<folder>", ["CustomUserAgent"] = "<text>"
     };
-    private static readonly HashSet<string> Left = new() { "AdditionalSettings", "RecentPackageNames", "ExtensionNoticeTimes", "CustomCategories", "TorrentExtraTrackers", "BuiltInCategories" };
+    private static readonly HashSet<string> Left = new() { "AdditionalSettings", "RecentPackageNames", "RecentSaveFolders", "ExtensionNoticeTimes", "CustomCategories", "TorrentExtraTrackers", "BuiltInCategories" };
 
     public static ReportResult Build(ReportInput input)
     {

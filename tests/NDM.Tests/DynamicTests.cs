@@ -103,6 +103,12 @@ internal static class DynamicTests
         Check(old.DownloadedBytes == savedBytes && old.Segments.Count == savedShards && old.ActiveConnectionCount == 0, "Dynamic topology/progress not restored");
         Check(old.ResumeSupported == null, "Restored unprobed job claims validated capability");
         restored.Resume(id);
+        if (change)
+        {
+            await Wait(() => Job(restored, id).Status is "Failed" or "Completed", "No end after the change");
+            Check(Job(restored, id).Status == "Failed" && Job(restored, id).ErrorCode == DownloadManager.FileChangedCode, "A changed validator asks before replacing the parts (2.1.0)");
+            restored.StartOver(id);
+        }
         await Complete(restored, id, change ? server.Replacement : server.Payload, 2);
     }
 

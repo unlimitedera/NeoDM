@@ -473,6 +473,12 @@
   "vb_cant_save": {
     "message": "Não é possível salvar este vídeo"
   },
+  "vb_debug_copied": {
+    "message": "Informações de depuração copiadas"
+  },
+  "vb_debug_failed": {
+    "message": "Não foi possível copiar as informações de depuração"
+  },
   "vb_choose": {
     "message": "Baixar ($COUNT$)",
     "placeholders": {
@@ -485,16 +491,16 @@
     "message": "Vídeo + áudio"
   },
   "vb_pair_short": {
-    "message": "2 arquivos"
+    "message": "dois downloads"
   },
   "vb_pair_note": {
-    "message": "Salvo como dois arquivos (só vídeo e só áudio). A junção chegará em uma versão futura."
+    "message": "Dois downloads, um depois do outro: primeiro o vídeo sem som, depois o som. O NeoDM ainda não junta os dois."
   },
   "vb_guess": {
     "message": "pode ser este vídeo"
   },
   "vb_sent_pair": {
-    "message": "Vídeo e áudio enviados como dois arquivos"
+    "message": "Vídeo enviado, o som vem em seguida (dois downloads)"
   },
   "vb_stream_disabled": {
     "message": "O NeoDM não consegue salvar este stream"
@@ -627,5 +633,62 @@
   },
   "subs_hint_dismiss": {
     "message": "Ocultar esta nota"
+  },
+  "ytsub_options": {
+    "message": "Opções de legenda"
+  },
+  "ytsub_tab_whole": {
+    "message": "Vídeo inteiro"
+  },
+  "ytsub_tab_with": {
+    "message": "Com legendas"
+  },
+  "ytsub_tab_only": {
+    "message": "Só legendas"
+  },
+  "ytsub_whole_note": {
+    "message": "O NeoDM abre o vídeo e você escolhe a qualidade lá."
+  },
+  "ytsub_language": {
+    "message": "Idioma"
+  },
+  "ytsub_format": {
+    "message": "Formato do arquivo"
+  },
+  "ytsub_loading": {
+    "message": "Obtendo os idiomas..."
+  },
+  "ytsub_none": {
+    "message": "Este vídeo não tem legendas."
+  },
+  "ytsub_unavailable": {
+    "message": "Escolha o idioma no NeoDM depois de enviar"
+  },
+  "ytsub_auto": {
+    "message": "automático"
+  },
+  "ytsub_with_note": {
+    "message": "As legendas são adicionadas ao vídeo."
+  },
+  "ytsub_only_note": {
+    "message": "Salva apenas o arquivo de legenda."
+  },
+  "vb_fb_unfound": {
+    "message": "Ainda não foi possível encontrar este vídeo. Deixe-o tocar por alguns segundos e clique de novo."
+  },
+  "vb_fb_unfound_debug": {
+    "message": "Ainda não foi possível encontrar este vídeo. Deixe-o tocar por alguns segundos e clique de novo. Segure Shift e clique para copiar as informações de depuração."
+  },
+  "vb_fb_retry": {
+    "message": "Tentar de novo"
+  },
+  "vb_pair_short_one": {
+    "message": "1 arquivo com som"
+  },
+  "vb_pair_note_one": {
+    "message": "Um download: o NeoDM baixa o vídeo e o som e os une em um só arquivo."
+  },
+  "vb_sent_pair_one": {
+    "message": "Enviado: vídeo com som, um arquivo"
   }
 }

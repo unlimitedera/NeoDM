@@ -473,6 +473,12 @@
   "vb_cant_save": {
     "message": "无法保存此视频"
   },
+  "vb_debug_copied": {
+    "message": "已复制调试信息"
+  },
+  "vb_debug_failed": {
+    "message": "无法复制调试信息"
+  },
   "vb_choose": {
     "message": "下载 ($COUNT$)",
     "placeholders": {
@@ -485,16 +491,16 @@
     "message": "视频 + 音频"
   },
   "vb_pair_short": {
-    "message": "2 个文件"
+    "message": "2 个下载"
   },
   "vb_pair_note": {
-    "message": "将保存为两个文件（仅视频和仅音频）。合并功能将在以后的版本中提供。"
+    "message": "两个下载依次进行：先是无声的视频，然后是声音。NeoDM 暂不合并它们。"
   },
   "vb_guess": {
     "message": "可能是此视频"
   },
   "vb_sent_pair": {
-    "message": "视频和音频已作为两个文件发送"
+    "message": "视频已发送，声音随后（两个下载）"
   },
   "vb_stream_disabled": {
     "message": "NeoDM 无法保存此流"
@@ -627,5 +633,62 @@
   },
   "subs_hint_dismiss": {
     "message": "隐藏此提示"
+  },
+  "ytsub_options": {
+    "message": "字幕选项"
+  },
+  "ytsub_tab_whole": {
+    "message": "整个视频"
+  },
+  "ytsub_tab_with": {
+    "message": "含字幕"
+  },
+  "ytsub_tab_only": {
+    "message": "仅字幕"
+  },
+  "ytsub_whole_note": {
+    "message": "NeoDM 会打开视频,画质在那里选择。"
+  },
+  "ytsub_language": {
+    "message": "语言"
+  },
+  "ytsub_format": {
+    "message": "文件格式"
+  },
+  "ytsub_loading": {
+    "message": "正在获取语言..."
+  },
+  "ytsub_none": {
+    "message": "此视频没有字幕。"
+  },
+  "ytsub_unavailable": {
+    "message": "发送后在 NeoDM 中选择语言"
+  },
+  "ytsub_auto": {
+    "message": "自动"
+  },
+  "ytsub_with_note": {
+    "message": "字幕会加入视频中。"
+  },
+  "ytsub_only_note": {
+    "message": "仅保存字幕文件。"
+  },
+  "vb_fb_unfound": {
+    "message": "暂时还没找到这个视频。请让它播放几秒钟，然后再按一次。"
+  },
+  "vb_fb_unfound_debug": {
+    "message": "暂时还没找到这个视频。请让它播放几秒钟，然后再按一次。按住 Shift 再按可复制调试信息。"
+  },
+  "vb_fb_retry": {
+    "message": "重试"
+  },
+  "vb_pair_short_one": {
+    "message": "1 个带声音的文件"
+  },
+  "vb_pair_note_one": {
+    "message": "一次下载：NeoDM 获取视频及其声音并合并为一个文件。"
+  },
+  "vb_sent_pair_one": {
+    "message": "已发送：带声音的视频，一个文件"
   }
 }

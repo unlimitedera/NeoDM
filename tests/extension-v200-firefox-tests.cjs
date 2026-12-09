@@ -20,7 +20,7 @@ test('Firefox manifest: add-on id, minimum version, data collection declared as 
 });
 test('Firefox manifest: no Chrome-only key or version name, version equals the app version', () => {
   assert.ok(!('key' in ff) && !('version_name' in ff));
-  assert.equal(ff.version, version); assert.equal(chrome.version, version); assert.equal(version, '2.0.0');
+  assert.equal(ff.version, version); assert.equal(chrome.version, version); assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(ff.manifest_version, 3);
 });
 test('Firefox manifest: event page scripts instead of a service worker, shim first', () => {

@@ -7,6 +7,7 @@
 // which this test creates for the run and deletes afterwards (it refuses to run when that key already exists, so it never replaces a real one).
 // The real NeoDM app and the real NativeHost are NOT involved. Nothing of the user's Firefox profile is read or written.
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict'), http = require('node:http'), { spawn, spawnSync } = require('node:child_process');
+const APP_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'extension', 'manifest.json'), 'utf8')).version;
 const { Marionette } = require('./helpers/marionette.cjs');
 const { buildFirefoxZip } = require('../tools/build-firefox.cjs');
 const exe = process.env.NEODM_FIREFOX || 'C:/Program Files/Mozilla Firefox/firefox.exe';
@@ -32,7 +33,7 @@ process.stdin.on('data', d => {
     const len = buf.readUInt32LE(0), msg = JSON.parse(buf.subarray(4, 4 + len).toString('utf8')); buf = buf.subarray(4 + len);
     fs.appendFileSync(log, JSON.stringify({ msg }) + '\\n');
     const a = msg.action;
-    if (a === 'ping') reply({ ok: true, appVersion: '2.0.0' });
+    if (a === 'ping') reply({ ok: true, appVersion: APP_VERSION });
     else if (a === 'browser-sites') reply({ ok: true, sites: [] });
     else if (a === 'captcha-watch') reply({ ok: true, watch: read('captcha-watch.json') || [] });
     else if (a === 'captcha-report') reply({ ok: true, act: true });
@@ -109,7 +110,7 @@ async function main() {
     const started = log().find(l => l.started);
     check('Firefox starts the host with the add-on id as its argument (allowed_extensions in force)', !!started && started.argv.includes('neodm@unlimitedera') && started.argv.some(a => a.endsWith('com.ndm.bridge.json')));
     const pinged = got().find(x => x.action === 'ping');
-    check('the ping carries the extension version 2.0.0 and the browser name Firefox', pinged.extVersion === '2.0.0' && pinged.browser === 'Firefox');
+    check('the ping carries the extension version and the browser name Firefox', pinged.extVersion === APP_VERSION && pinged.browser === 'Firefox');
 
     if (!process.env.NEODM_SKIP) {
     // 2. the ribbon on a page with a video: the side ribbon and the corner button both appear
@@ -152,7 +153,7 @@ async function main() {
       const link = await m.exec('const r = document.getElementById("dl").getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };', [], null);
       await m.send('WebDriver:PerformActions', { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [{ type: 'pointerMove', duration: 50, x: link.x, y: link.y, origin: 'viewport' }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] }); // a real click
       const captured = await waitFor(() => got().slice(before).find(x => x.url && x.url.endsWith('/files/pack-2.0.zip') && !/probe/.test(x.url)), 'captured download message');
-      check('a browser download reaches the native host (url, version, browser)', captured.url === base + '/files/pack-2.0.zip' && captured.extVersion === '2.0.0' && captured.browser === 'Firefox');
+      check('a browser download reaches the native host (url, version, browser)', captured.url === base + '/files/pack-2.0.zip' && captured.extVersion === APP_VERSION && captured.browser === 'Firefox');
       check('the captured download carries the page it started from', captured.pageUrl === base + '/files');
       check('the browser download was cancelled and erased (nothing left in the download folder)', fs.readdirSync(path.join(work, 'dl')).length === 0);
     }

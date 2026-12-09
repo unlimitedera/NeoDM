@@ -140,7 +140,7 @@ public partial class MainWindow : Window
         _ready = true;
         if (enableTray) QueueRunner.Start();
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => Refresh(), Dispatcher);
-        InitDiskStatus(); InitGrabberFeatures(); InitCategoryTree(); InitQueueTree(); InitBulk();
+        InitDiskStatus(); InitGrabberFeatures(); InitCategoryTree(); InitQueueTree(); InitBulk(); InitListColumns();
         ProgressWaveClock.UserEnabled = settings.AnimateProgressBars; ProgressWaveClock.Watch(this);
         StateChanged += (_, _) => { foreach (var row in Rows) row.MotionEnabled = IsVisible && WindowState != WindowState.Minimized; };
         IsVisibleChanged += (_, _) => { foreach (var row in Rows) row.MotionEnabled = IsVisible && WindowState != WindowState.Minimized; };
@@ -150,7 +150,7 @@ public partial class MainWindow : Window
         DownloadList.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, e) => { ContextCopyUrl_Click(this, new RoutedEventArgs()); e.Handled = true; }, (_, e) => { e.CanExecute = RowMenu.LinkText(SelectedRows) is not null; e.Handled = true; }));
         Refresh();
         _manager.Changed += ManagerChanged;
-        Closed += (_, _) => { _closed = true; _closeCts.Cancel(); _pageResolver?.CancelAll(); _pageLinks?.Close(); _tabs?.ForceClose(); _timer.Stop(); _manager.Changed -= ManagerChanged; _completion.Dispose(); _completionWindow?.Close(); ThemeManager.Applied -= OnThemeApplied; DisposeTray(); };
+        Closed += (_, _) => { _closed = true; _closeCts.Cancel(); _pageResolver?.CancelAll(); _pageLinks?.Close(); _tabs?.ForceClose(); foreach (var queueWindow in _queueWindows.Values.ToList()) queueWindow.ForceClose(); _timer.Stop(); _manager.Changed -= ManagerChanged; _completion.Dispose(); _completionWindow?.Close(); ThemeManager.Applied -= OnThemeApplied; DisposeTray(); };
         if (_enableTray)
         {
             _trayIcon = new TaskbarIcon
@@ -423,7 +423,7 @@ public partial class MainWindow : Window
         var query = Search.Text.Trim();
         bool filterOk = _filter.StartsWith(QueueFilterPrefix, StringComparison.Ordinal) ? QueueMatches(row) : _filter.StartsWith(CategoryTree.FilterPrefix, StringComparison.Ordinal) ? !row.IsTorrent && CategoryOf(row) == _filter[CategoryTree.FilterPrefix.Length..] : FilterMatches(_filter, row);
         return filterOk &&
-            (query.Length == 0 || row.FileName.Contains(query, StringComparison.OrdinalIgnoreCase) || row.Url.Contains(query, StringComparison.OrdinalIgnoreCase) || (row.Package?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false));
+            (query.Length == 0 || row.FileName.Contains(query, StringComparison.OrdinalIgnoreCase) || row.Url.Contains(query, StringComparison.OrdinalIgnoreCase) || (row.Package?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) || row.MatchesDate(query));
     }
     private HashSet<string>? _knownJobIds;
     private bool _offerShowing;
@@ -484,14 +484,16 @@ public partial class MainWindow : Window
                         "TotalBytes" => row.TotalBytes != job.TotalBytes,
                         "Speed" => row.Speed != job.SpeedBytesPerSecond,
                         "Progress" => row.Progress != job.Progress,
-                        "RemainingTime" => row.RemainingTime != job.RemainingTime,
-                        _ => false
+                        "RemainingSort" => row.RemainingTime != job.RemainingTime || row.Status != job.Status,
+                        null => false,
+                        _ => row.Status != job.Status || row.CompletedAt != job.CompletedAt || row.TotalBytes != job.TotalBytes // 2.1.0 columns: dates, duration, speed average, checksum and server change with these
                     };
                     row.Update(job); sortChanged |= sortValue;
                 }
                 else Rows.Insert(0, new DownloadRow(job));
             }
             _torrents.SyncRows(Rows, lookup, ref filterChanged, ref sortChanged);
+            FillRowNames();
             if (_torrents.IsAvailable) _ = EnforceSeedLimitAsync();
             var view = CollectionViewSource.GetDefaultView(Rows);
             if (filterChanged || (sortChanged && view.SortDescriptions.Count > 0)) view.Refresh();
@@ -547,8 +549,9 @@ public partial class MainWindow : Window
         DetailPath.ToolTip = row?.FilePath;
         DetailError.Text = row?.Error ?? "";
         if (row?.OffersBrowser == true) DetailError.Text += "  " + Loc.T("wrongcontent.hint");
+        if (row?.NoticeText is { } noticeLine) DetailError.Text += (DetailError.Text.Length > 0 ? Environment.NewLine : "") + noticeLine;
         if (row is { Attempts: { Length: > 0 } attempts }) DetailError.Text += (DetailError.Text.Length > 0 ? Environment.NewLine : "") + Loc.T("progress.attempts.title") + ": " + attempts;
-        DetailError.Visibility = string.IsNullOrWhiteSpace(row?.Error) ? Visibility.Collapsed : Visibility.Visible;
+        DetailError.Visibility = string.IsNullOrWhiteSpace(row?.Error) && row?.NoticeText is null ? Visibility.Collapsed : Visibility.Visible;
     }
     private void FilterChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -586,10 +589,11 @@ public partial class MainWindow : Window
         _adding = true;
         try
         {
-            var dialog = new AddDownloadWindow(initialUrl) { Owner = this };
+            var dialog = new AddDownloadWindow(initialUrl, _settings) { Owner = this };
             if (dialog.ShowDialog() != true) return;
-            if (dialog.MagnetUri is { } magnet) { await _torrents.AddMagnetFromAddDialogAsync(magnet); return; }
-            if (dialog.PlaylistUrl is { } playlistUrl) { await OpenYoutubePlaylistAsync(playlistUrl, dialog.ScheduledAt); return; }
+            if (dialog.TargetFolder is not null) { try { _saveSettings(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } } // the remembered folders
+            if (dialog.MagnetUri is { } magnet) { await _torrents.AddMagnetFromAddDialogAsync(magnet, dialog.TargetFolder); return; }
+            if (dialog.PlaylistUrl is { } playlistUrl) { await OpenYoutubePlaylistAsync(playlistUrl, dialog.ScheduledAt, dialog.TargetFolder); return; }
             if (dialog.Request is null) return;
             if (YoutubeUrls.IsHost(dialog.Request.Url))
             {
@@ -819,7 +823,7 @@ public partial class MainWindow : Window
         if (_tabs is null)
         {
             var tabs = new DownloadTabsWindow(_manager, JobCompletion, _settings, _saveSettings) { Owner = null };
-            tabs.ConfigureView = view => { view.DownloadAsStream = DownloadAsStreamAsync; view.OpenInNeoBrowser = OpenNeoBrowser; view.RefreshLinkAsync = RefreshLinkAsync; };
+            tabs.ConfigureView = ConfigureTabsView;
             tabs.AddRequested += () => _ = ShowAddAsync();
             tabs.Activated += (_, _) => { if (tabs.SelectedView?.Row.IsComplete == true) UnseenCompletions.MarkSeen(); };
             tabs.Closed += (_, _) => { if (ReferenceEquals(_tabs, tabs)) _tabs = null; };
@@ -865,6 +869,8 @@ public partial class MainWindow : Window
     /// <summary>Click on "Failed, click to retry" in the Status column: the same Resume action as the button and the menu.</summary>
     private async void StatusCell_Click(object sender, MouseButtonEventArgs e)
     {
+        if (sender is FrameworkElement { DataContext: DownloadRow { OffersChecksumChoice: true } mismatch }) { if (ChecksumFlow.Ask(this, _manager, mismatch.Id)) Refresh(); return; } // 2.1.0: a finished file does not match the checksum the user gave: keep, download again or ignore
+        if (sender is FrameworkElement { DataContext: DownloadRow { IsFileChanged: true } changed }) { if (StartOverFlow.Ask(this, _manager, changed.Id)) Refresh(); return; } // 2.1.0: the file on the server changed: ask before starting over
         if (sender is FrameworkElement { DataContext: DownloadRow { CanRetryFromStatus: true } row }) await PerformAsync(() => ResumeRow(row), Loc.T("main.notice.resumed"));
     }
     private async void Resume_Click(object sender, RoutedEventArgs e) { if (Selected is { CanResume: true } row) await PerformAsync(() => ResumeRow(row), Loc.T("main.notice.resumed")); }
@@ -875,32 +881,6 @@ public partial class MainWindow : Window
         var rows = Rows.Where(r => r.Status == "Completed").ToArray();
         if (rows.Length == 0) { Notice.Text = Loc.T("main.notice.none_completed"); return; }
         await RemoveRowsAsync(rows, deleteFiles: false);
-    }
-    private string? _sortProperty; private ListSortDirection _sortDirection;
-    private static readonly Dictionary<string, string> ColumnKeys = new()
-    {
-        ["FileName"] = "main.btn.filename", ["TotalBytes"] = "common.btn.size", ["Status"] = "common.text.status",
-        ["Progress"] = "common.btn.progress", ["RemainingTime"] = "main.btn.remaining", ["Speed"] = "main.btn.speed",
-    };
-    /// <summary>Column titles carry the sort arrow, so they are set here from the language files instead of through a binding.</summary>
-    private void UpdateSortHeaders()
-    {
-        foreach (var column in ((GridView)DownloadList.View).Columns)
-        {
-            if (column.Header is not GridViewColumnHeader { Tag: string property } header || !ColumnKeys.TryGetValue(property, out var key)) continue;
-            header.Content = Loc.T(key) + (property == _sortProperty ? (_sortDirection == ListSortDirection.Ascending ? " ↑" : " ↓") : "");
-        }
-    }
-    private void Sort_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not GridViewColumnHeader { Tag: string property }) return;
-        var view = CollectionViewSource.GetDefaultView(Rows);
-        var direction = view.SortDescriptions.Count == 1 && view.SortDescriptions[0].PropertyName == property && view.SortDescriptions[0].Direction == ListSortDirection.Ascending ? ListSortDirection.Descending : ListSortDirection.Ascending;
-        var selectedId = Selected?.Id;
-        view.SortDescriptions.Clear(); view.SortDescriptions.Add(new SortDescription(property, direction));
-        _sortProperty = property; _sortDirection = direction;
-        UpdateSortHeaders();
-        if (selectedId is not null) DownloadList.SelectedItem = Rows.FirstOrDefault(r => r.Id == selectedId);
     }
     private void ViewFilter_Click(object sender, RoutedEventArgs e)
     {
@@ -1143,7 +1123,7 @@ public partial class MainWindow : Window
     private void ContextDetails_Click(object sender, RoutedEventArgs e) { if (Selected is { IsTorrent: true } row) _torrents.ShowDetails(row); }
     private void ContextProperties_Click(object sender, RoutedEventArgs e)
     {
-        if (Selected is { IsTorrent: false } row) new PropertiesWindow(row) { Owner = this }.ShowDialog();
+        if (Selected is { IsTorrent: false } row) new PropertiesWindow(row, _manager) { Owner = this }.ShowDialog();
     }
     private void ContextMove_Click(object sender, RoutedEventArgs e)
     {
@@ -1172,13 +1152,11 @@ public partial class MainWindow : Window
     {
         foreach (var row in SelectedRows.Where(r => r.CanPause).ToArray()) await PerformAsync(() => PauseRow(row), Loc.T("main.notice.paused"));
     }
-    private void ContextRefreshUrl_Click(object sender, RoutedEventArgs e)
+    /// <summary>2.1.0: Change link. The same job gets a new address after NeoDM checked it is the same file; the saved parts stay.</summary>
+    private async void ContextRefreshUrl_Click(object sender, RoutedEventArgs e)
     {
-        if (Selected is not { IsTorrent: false, IsComplete: false } row) return;
-        var prompt = new TextPromptWindow(Loc.T("main.prompt.refresh_title"), Loc.T("main.prompt.refresh_text", row.FileName), row.Url,
-            text => { try { NativeBridge.ValidateUrl(text); return null; } catch (FormatException ex) { return ex.Message; } }) { Owner = this };
-        if (prompt.ShowDialog() != true) return;
-        Perform(() => { _manager.UpdateUrl(row.Id, prompt.Value); _manager.Resume(row.Id); }, Loc.T("main.notice.address_updated"));
+        if (Selected is not { CanChangeLink: true } row) return;
+        if (await ChangeLinkWindow.OpenAsync(this, _manager, row.Id)) { Notice.Text = Loc.T("changelink.done"); Refresh(true); }
     }
     private void ContextRedownload_Click(object sender, RoutedEventArgs e)
     {

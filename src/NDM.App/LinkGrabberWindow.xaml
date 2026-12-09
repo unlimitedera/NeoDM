@@ -15,6 +15,37 @@
           <Button x:Name="PasteButton" Content="{loc:T grab.btn.paste}" Click="Paste_Click" Margin="0,0,6,4" MinHeight="28"/>
           <Button x:Name="FindButton" Content="{loc:T grab.btn.find}" Click="Find_Click" Margin="0,0,0,4" MinHeight="28"/>
         </StackPanel></Grid>
+      <Expander x:Name="ExploreExpander" Margin="0,4,0,0" AutomationProperties.Name="{loc:T grab.explore.title}" Expanded="Explore_Toggled" Collapsed="Explore_Toggled">
+        <Expander.Header><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center" FlowDirection="LeftToRight"><Canvas Width="24" Height="24"><Path Data="{StaticResource IconExplore}" Style="{StaticResource LineIcon}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Expander}}"/></Canvas></Viewbox><TextBlock Text="{loc:T grab.explore.title}" VerticalAlignment="Center"/></StackPanel></Expander.Header>
+        <StackPanel Margin="0,8,0,0">
+          <TextBlock Text="{loc:T grab.explore.intro}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+          <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,10,8"><TextBlock Text="{loc:T grab.explore.depth}" TextWrapping="Wrap" Margin="0,0,0,4"/><ComboBox x:Name="ExploreDepth" ToolTip="{loc:T grab.explore.depth_tip}" AutomationProperties.Name="{loc:T grab.explore.depth}"/></StackPanel>
+            <StackPanel Grid.Column="1" Margin="0,0,10,8"><TextBlock Text="{loc:T grab.explore.page_limit}" TextWrapping="Wrap" Margin="0,0,0,4"/><TextBox x:Name="ExplorePages" Text="200" FlowDirection="LeftToRight" AutomationProperties.Name="{loc:T grab.explore.page_limit}"/></StackPanel>
+            <StackPanel Grid.Column="2" Margin="0,0,10,8"><TextBlock Text="{loc:T grab.explore.parallel}" TextWrapping="Wrap" Margin="0,0,0,4"/><ComboBox x:Name="ExploreParallel" AutomationProperties.Name="{loc:T grab.explore.parallel}"/></StackPanel>
+            <StackPanel Grid.Column="3" Margin="0,0,0,8"><TextBlock Text="{loc:T grab.explore.speed}" TextWrapping="Wrap" Margin="0,0,0,4"/><TextBox x:Name="ExploreSpeed" FlowDirection="LeftToRight" AutomationProperties.Name="{loc:T grab.explore.speed}"/></StackPanel>
+          </Grid>
+          <Grid Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" MinWidth="170"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,10,0"><TextBlock Text="{loc:T grab.explore.types}" Margin="0,0,0,4"/><ComboBox x:Name="ExploreTypes" SelectionChanged="ExploreTypes_Changed" AutomationProperties.Name="{loc:T grab.explore.types}"/></StackPanel>
+            <StackPanel Grid.Column="1" VerticalAlignment="Bottom"><TextBox x:Name="ExploreCustomTypes" FlowDirection="LeftToRight" IsEnabled="False" ToolTip="{loc:T grab.explore.types_custom}" AutomationProperties.Name="{loc:T grab.explore.types_custom}"/></StackPanel>
+          </Grid>
+          <Grid Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,10,0"><TextBlock Text="{loc:T grab.explore.include}" TextWrapping="Wrap" Margin="0,0,0,4"/><TextBox x:Name="ExploreInclude" FlowDirection="LeftToRight" ToolTip="{loc:T grab.explore.patterns_tip}" AutomationProperties.Name="{loc:T grab.explore.include}"/></StackPanel>
+            <StackPanel Grid.Column="1"><TextBlock Text="{loc:T grab.explore.exclude}" TextWrapping="Wrap" Margin="0,0,0,4"/><TextBox x:Name="ExploreExclude" FlowDirection="LeftToRight" ToolTip="{loc:T grab.explore.patterns_tip}" AutomationProperties.Name="{loc:T grab.explore.exclude}"/></StackPanel>
+          </Grid>
+          <WrapPanel Margin="0,0,0,8">
+            <CheckBox x:Name="ExploreOther" Content="{loc:T grab.explore.other_sites}" Margin="0,0,18,4"/>
+            <CheckBox x:Name="ExploreBelow" Content="{loc:T grab.explore.stay_below}" IsChecked="True" Margin="0,0,0,4"/>
+          </WrapPanel>
+          <WrapPanel>
+            <Button x:Name="ExploreButton" Content="{loc:T grab.explore.btn.start}" Click="Explore_Click" Style="{StaticResource IconButton}" local:NavIcon.Data="{StaticResource IconExplore}" MinWidth="110" ToolTip="{loc:T grab.explore.tip.start}" Margin="0,0,8,4"/>
+            <Button x:Name="ExploreStopButton" Content="{loc:T grab.explore.btn.stop}" Click="ExploreStop_Click" Style="{StaticResource IconButton}" local:NavIcon.Data="{StaticResource IconStop}" MinWidth="90" Visibility="Collapsed" Margin="0,0,8,4"/>
+          </WrapPanel>
+          <TextBlock x:Name="ExploreStatus" TextWrapping="Wrap" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock x:Name="ExploreCurrent" Style="{StaticResource Muted}" FlowDirection="LeftToRight" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+          <TextBlock x:Name="ExploreHint" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+      </Expander>
     </StackPanel>
     <TextBox Grid.Row="1" x:Name="LinksInput" FlowDirection="LeftToRight" AcceptsReturn="True" VerticalContentAlignment="Top" TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" TextChanged="LinksInput_Changed" AutomationProperties.Name="{loc:T grab.label.paste}"/>
     <Grid Grid.Row="2" Margin="0,10,0,0">

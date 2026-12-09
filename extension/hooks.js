@@ -180,6 +180,14 @@
         if (!dead) { try { let ms = msIds.get(this); if (!ms) { ms = 'm' + (++seq); msIds.set(this, ms); } const id = 's' + (++seq); sbMeta.set(sb, { id, ms, bytes: 0, urls: [], g: false, n: 0 }); emit({ k: 'sb', ms, sb: id, mime: String(mime || '').slice(0, 200) }); } catch (e) { kill(e); } }
         return sb;
       });
+      // a player that empties a whole buffer is about to fill it with another video: tell the content script, so what the buffer held before stops counting as this player's
+      if (typeof SourceBuffer === 'function' && typeof SourceBuffer.prototype.remove === 'function') wrap(SourceBuffer.prototype, 'remove', orig => function remove(start, end) {
+        let whole = false;
+        if (!dead) { try { const m = sbMeta.get(this), b = this.buffered; whole = !!m && !!b && b.length > 0 && Number(start) <= b.start(0) + 0.05 && (Number(end) === Infinity || Number(end) >= b.end(b.length - 1) - 0.05); if (whole) { m.urls = []; m.bytes = 0; m.n = 0; } } catch (e) { whole = false; } }
+        const r = N.apply(orig, this, arguments);
+        if (whole && !dead) { try { const m = sbMeta.get(this); if (m) emit({ k: 'rm', sb: m.id, ms: m.ms }); } catch (e) { kill(e); } }
+        return r;
+      });
       if (typeof SourceBuffer === 'function') wrap(SourceBuffer.prototype, 'appendBuffer', orig => function appendBuffer(data) {
         const r = N.apply(orig, this, arguments);
         if (dead) return r;

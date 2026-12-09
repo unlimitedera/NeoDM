@@ -58,9 +58,9 @@ public partial class DownloadTabsWindow : Window
     private void OnLanguage() { foreach (var e in entries.Values) e.Button.CloseTip = Loc.T("tabs.close_tab"); UpdateTabs(); }
 
     /// <summary>Opens the download as a tab (selecting it); an already open tab is just selected. False when the download no longer exists.</summary>
-    public bool AddOrSelect(string id)
+    public bool AddOrSelect(string id, bool select = true)
     {
-        if (entries.TryGetValue(id, out _)) { Model.Select(id); return true; }
+        if (entries.TryGetValue(id, out _)) { if (select) Model.Select(id); return true; }
         DownloadProgressView view;
         try { view = new DownloadProgressView(manager, id, store, settings, saveSettings); }
         catch (ArgumentException) { return false; }
@@ -78,7 +78,7 @@ public partial class DownloadTabsWindow : Window
         string? group = job is null ? null : TabRules.GroupOf(job.Package, job.QueueId, manager.Queues.FirstOrDefault(q => q.Id == job.QueueId)?.Name);
         button.SetGroup(group);
         if (group is not null) button.ToolTip = null;
-        Model.Add(id, true, group);
+        Model.Add(id, select, group);
         return true;
     }
     public void ShowCompletion(string id) { if (entries.TryGetValue(id, out var e)) { e.View.ShowCompletion(); UpdateTab(e); } }
@@ -89,6 +89,7 @@ public partial class DownloadTabsWindow : Window
         if (!entries.TryGetValue(id, out var entry)) return true;
         var status = manager.Jobs.FirstOrDefault(j => j.Id == id)?.Status ?? "Completed";
         var action = TabClosePolicy.Decide(status, settings.TabCloseChoice);
+        if (QueueId is not null) action = TabCloseAction.Close; // the window of a queue is only a view: closing a tab never cancels and never asks, the queue goes on
         if (action == TabCloseAction.Ask)
         {
             var answer = TabCloseWindow.Ask(this, entry.View.Row.FileName, 1);
@@ -106,9 +107,10 @@ public partial class DownloadTabsWindow : Window
         settings.TabCloseChoice = answer.Action == TabCloseAction.Cancel ? "cancel" : "hide";
         try { saveSettings?.Invoke(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
-    private void RemoveTab(string id)
+    private void RemoveTab(string id, bool dismiss = true)
     {
         if (!entries.Remove(id, out var entry)) return;
+        if (dismiss && QueueId is not null) dismissed.Add(id); // a tab the person closed in a queue window stays closed until the window is opened again
         entry.View.Dispose();
         TabPanel.Children.Remove(entry.Button);
         if (ReferenceEquals(Body.Content, entry.View)) Body.Content = null;
@@ -122,7 +124,7 @@ public partial class DownloadTabsWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
-        if (forceClose || e.Cancel) return;
+        if (forceClose || e.Cancel || QueueId is not null) return; // closing a queue window cancels nothing
         var running = entries.Values.Where(x => TabClosePolicy.IsRunning(manager.Jobs.FirstOrDefault(j => j.Id == x.Id)?.Status ?? "Completed")).ToList();
         if (running.Count == 0) return;
         // One question for every running tab; never a silent cancel.
@@ -140,6 +142,7 @@ public partial class DownloadTabsWindow : Window
     private void UpdateTabs()
     {
         AutoClose();
+        if (QueueId is not null) SyncQueue();
         var order = Model.Ids.Where(entries.ContainsKey).Select(id => entries[id]).ToList();
         var names = order.Select(e => e.View.Row.FileName).ToList();
         var labels = TabRules.Labels(names, TabRules.CharBudget(order.Count > 0 ? Math.Max(40, order[0].Button.Width) : DownloadTabsModel.MaxTabWidth));
@@ -185,7 +188,7 @@ public partial class DownloadTabsWindow : Window
         CloseCompletedButton.Visibility = entries.Values.Any(x => TabRules.IsFinished(x.View.Row.Status)) ? Visibility.Visible : Visibility.Collapsed;
     }
     /// <summary>The entries of the list of all tabs: file name and state, in tab order.</summary>
-    public IReadOnlyList<(string Id, string Text)> OverflowEntries() => Model.Ids.Where(entries.ContainsKey).Select(id => (id, entries[id].View.Row.FileName + "  ·  " + StateOf(entries[id].View.Row))).ToList();
+    public IReadOnlyList<(string Id, string Text)> OverflowEntries() => Model.Ids.Where(entries.ContainsKey).Select(id => (id, Numbered(id, entries[id].View.Row.FileName) + "  ·  " + StateOf(entries[id].View.Row))).ToList();
     private void Overflow_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = OverflowButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, MaxHeight = 420 };
@@ -206,7 +209,7 @@ public partial class DownloadTabsWindow : Window
     private void UpdateTab(Entry e, string? label = null)
     {
         var row = e.View.Row; var state = StateOf(row);
-        e.Button.FileText = label ?? row.FileName; e.Button.StateText = state; e.Button.Extension = row.IconExtension;
+        e.Button.FileText = Numbered(e.Id, label ?? row.FileName); e.Button.StateText = state; e.Button.Extension = row.IconExtension;
         e.Button.DetailText = TabRules.Detail(row.Status, row.SpeedText, row.Remaining, (speed, left) => Loc.T("tabs.speed_left", speed, left), left => Loc.T("tabs.left_only", left));
         e.Button.ToolTip = row.FileName + Environment.NewLine + state + (e.Button.DetailText.Length > 0 ? Environment.NewLine + e.Button.DetailText : "") + (e.Button.GroupKey is { } g ? Environment.NewLine + Loc.T(g.StartsWith("p:") ? "tabs.group_package" : "tabs.group_queue", TabRules.GroupName(g)) : "");
         System.Windows.Automation.AutomationProperties.SetName(e.Button, row.FileName + ", " + state);
@@ -214,6 +217,7 @@ public partial class DownloadTabsWindow : Window
     }
     private void UpdateTitle()
     {
+        if (QueueId is not null) { var summary = CurrentSummary(); Title = QueueName() + (summary.IsEmpty ? "" : " · " + summary.ShortText()); return; }
         if (SelectedView is not { } v) return;
         Title = entries.Count > 1 ? Loc.T("tabs.title_more", v.Row.FileName, entries.Count - 1) : v.Row.FileName;
     }
@@ -272,5 +276,48 @@ public partial class DownloadTabsWindow : Window
             else if (e.Key == Key.PageUp && !shift) { e.Handled = true; Model.SelectPrevious(); }
             else if (e.Key == Key.W && !shift && Model.SelectedId is { } id) { e.Handled = true; _ = RequestCloseTabAsync(id); }
         }
+    }
+
+    // ---- 2.1.0: the window of one queue (double-click on a queue in the sidebar) ----
+    private readonly HashSet<string> dismissed = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> numbers = new(StringComparer.Ordinal);
+    private Func<string>? queueName;
+    /// <summary>The queue this window shows (one tab per download of the queue, in run order); null for the ordinary tabbed window.</summary>
+    public string? QueueId { get; private set; }
+    public QueueSummary CurrentSummary() => QueueId is null ? default : QueueSummary.Of(QueueItems().Select(j => new QueueSummary.Item(j.Status, j.TotalBytes, j.DownloadedBytes, j.TotalBytesEstimated)), manager.IsQueuePaused(QueueId));
+    public string QueueName() => queueName?.Invoke() ?? QueueId ?? "";
+    /// <summary>The item number (1, 2, 3 in queue order) of a download of this queue; null when it is not in the queue.</summary>
+    public int? NumberOf(string id) => numbers.TryGetValue(id, out var n) ? n : null;
+    private IEnumerable<DownloadJob> QueueItems()
+    {
+        var order = manager.OrderOf(QueueId!); var jobs = manager.Jobs.Where(j => j.QueueId == QueueId).ToDictionary(j => j.Id);
+        return order.Where(jobs.ContainsKey).Select(id => jobs[id]);
+    }
+    private string Numbered(string id, string text) => numbers.TryGetValue(id, out var n) ? Loc.T("queue.tab.numbered", n, text) : text;
+
+    /// <summary>Turns this window into the window of a queue: every download of the queue gets a tab (also when the global tabs option is off), the numbers follow the queue order and the summary band shows
+    /// the queue's totals. The tabs follow the queue while the window is open (added, removed and reordered downloads).</summary>
+    public void BindQueue(string queueId, Func<string> name)
+    {
+        QueueId = queueId; queueName = name; QueueBand.Visibility = Visibility.Visible;
+        SyncQueue(); UpdateTabs(); QueueLayout();
+    }
+
+    /// <summary>Brings the tabs in line with the queue: new downloads get a tab (not selected), downloads that left the queue lose theirs, the strip follows the queue order, the numbers and the summary are recomputed.</summary>
+    public void SyncQueue()
+    {
+        if (QueueId is null) return;
+        if (!manager.Queues.Any(q => q.Id == QueueId)) { ForceClose(); return; } // the queue was deleted
+        var order = manager.OrderOf(QueueId).ToList();
+        numbers.Clear(); for (int i = 0; i < order.Count; i++) numbers[order[i]] = i + 1;
+        foreach (var gone in entries.Keys.Where(id => !numbers.ContainsKey(id)).ToList()) RemoveTab(gone, dismiss: false);
+        if (forceClose) return;
+        foreach (var id in order) if (!entries.ContainsKey(id) && !dismissed.Contains(id)) AddOrSelect(id, select: Model.Count == 0);
+        var wanted = order.Where(entries.ContainsKey).ToList();
+        if (!wanted.SequenceEqual(Model.Ids)) { Model.Reorder(wanted); TabPanel.Children.Clear(); foreach (var id in Model.Ids) TabPanel.Children.Add(entries[id].Button); }
+        var summary = CurrentSummary();
+        QueueSummaryText.Text = (summary.IsEmpty ? "" : QueueName() + " · ") + summary.FullText();
+        QueueProgress.Value = summary.Percent; QueueProgress.Visibility = summary.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
+        if (entries.Count == 0 && !summary.IsEmpty && dismissed.Count > 0) { forceClose = true; Close(); }
     }
 }

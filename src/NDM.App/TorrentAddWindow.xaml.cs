@@ -24,6 +24,8 @@ public partial class TorrentAddWindow : Window
     private int _fileCount;
     private bool _folderEdited;
     public TorrentAddSelection? Selection { get; private set; }
+    /// <summary>2.1.0: the folder chosen in Add download counts as typed by the user, so the file-type rules do not replace it.</summary>
+    public void PresetFolder(string path) { _folderEdited = true; SaveFolder.Text = path; }
     /// <summary>Completes when metadata is loaded or failed; lets tests await the fetch.</summary>
     public Task MetadataTask { get; private set; } = Task.CompletedTask;
     public bool MetadataReady { get; private set; }

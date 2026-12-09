@@ -2,9 +2,24 @@
 <Window Style="{StaticResource {x:Type Window}}" x:Class="NDM.App.AddDownloadWindow" Icon="Assets/NDM.ico" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:loc="clr-namespace:NDM.App.Localization" xmlns:local="clr-namespace:NDM.App" Title="{loc:T add.title.add_download}" Width="580" Height="660" MinHeight="480" MinWidth="520" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
   <Grid Margin="28"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,16,0">
-    <StackPanel><TextBlock Text="{loc:T add.text.add_a_download}" FontSize="24" FontWeight="SemiBold"/><TextBlock x:Name="Intro" Text="{loc:T add.text.enter_a_direct_http_or_https}" Style="{StaticResource Muted}" Margin="0,7,0,20"/></StackPanel>
+    <StackPanel><TextBlock Text="{loc:T add.text.add_a_download}" FontSize="24" FontWeight="SemiBold"/><TextBlock x:Name="Intro" Text="{loc:T add.text.enter_a_direct_http_or_https}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,7,0,20"/></StackPanel>
     <StackPanel Grid.Row="1"><Label Content="{loc:T common.label.download_url}" Target="{Binding ElementName=UrlInput}" Foreground="{DynamicResource InkBrush}" Padding="0,0,0,6"/><TextBox x:Name="UrlInput" FlowDirection="LeftToRight" TextChanged="UrlInput_TextChanged" AutomationProperties.Name="{loc:T common.a11y.download_url}"/><TextBlock x:Name="YoutubeNote" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource AccentBrush}" AutomationProperties.LiveSetting="Polite"/></StackPanel>
-    <StackPanel Grid.Row="2" Margin="0,16,0,0"><Label Content="{loc:T add.label.file_name_optional}" Target="{Binding ElementName=NameInput}" Foreground="{DynamicResource InkBrush}" Padding="0,0,0,6"/><TextBox x:Name="NameInput" AutomationProperties.Name="{loc:T add.a11y.optional_file_name}"/></StackPanel>
+    <StackPanel Grid.Row="2" Margin="0,16,0,0"><Label Content="{loc:T add.label.file_name_optional}" Target="{Binding ElementName=NameInput}" Foreground="{DynamicResource InkBrush}" Padding="0,0,0,6"/><TextBox x:Name="NameInput" TextChanged="NameInput_TextChanged" AutomationProperties.Name="{loc:T add.a11y.optional_file_name}"/></StackPanel>
+    <StackPanel x:Name="SaveToRow" Margin="0,16,0,0">
+      <Label Content="{loc:T add.label.save_to}" Target="{Binding ElementName=SaveToBox}" Foreground="{DynamicResource InkBrush}" Padding="0,0,0,6"/>
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <ComboBox x:Name="SaveToBox" IsEditable="True" FlowDirection="LeftToRight" AutomationProperties.Name="{loc:T add.a11y.save_to}"/>
+        <Button x:Name="SaveToBrowse" Grid.Column="1" Content="{loc:T common.btn.browse}" Click="SaveToBrowse_Click" Margin="8,0,0,0"/>
+      </Grid>
+      <TextBlock x:Name="SaveToHint" Text="{loc:T add.text.save_to_auto}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+    </StackPanel>
+    <Expander x:Name="MoreOptions" Header="{loc:T add.expander.more_options}" Margin="0,14,0,0" AutomationProperties.Name="{loc:T add.expander.more_options}">
+        <StackPanel Margin="0,8,0,0">
+          <Label Content="{loc:T add.label.checksum}" Target="{Binding ElementName=ChecksumInput}" Foreground="{DynamicResource InkBrush}" Padding="0,0,0,6"/>
+          <TextBox x:Name="ChecksumInput" FlowDirection="LeftToRight" TextChanged="ChecksumInput_TextChanged" AutomationProperties.Name="{loc:T add.a11y.checksum}"/>
+          <TextBlock x:Name="ChecksumNote" Text="{loc:T add.text.checksum_help}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+      </Expander>
     <StackPanel Grid.Row="3" Margin="0,16,0,0">
       <CheckBox x:Name="ScheduleEnabled" Content="{loc:T add.chk.schedule_for_later}" Foreground="{DynamicResource InkBrush}" Margin="0,0,0,6"/>
       <Label Content="{loc:T schedule.label}" Target="{Binding ElementName=ScheduleInput}" Foreground="{DynamicResource InkBrush}"/><local:SchedulePicker x:Name="ScheduleInput" IsEnabled="{Binding IsChecked, ElementName=ScheduleEnabled}"/>

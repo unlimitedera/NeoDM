@@ -183,7 +183,8 @@ public partial class MainWindow
         bool any = Rows.Any(r => !string.IsNullOrEmpty(r.Package));
         double want = any ? 110 : 0;
         if (PackageColumn.Width != want) PackageColumn.Width = want;
-        double server = _settings.ShowServerColumn ? 150 : 0; // 2.0.0: optional Server column (Options > Appearance)
-        if (ServerColumn.Width != server) ServerColumn.Width = server;
+        // 2.0.0: optional Server column (Options > Appearance); 2.1.0: a width the user dragged is kept (saved with the column layout).
+        if (!_settings.ShowServerColumn) { if (ServerColumn.Width != 0) ServerColumn.Width = 0; }
+        else if (!(ServerColumn.Width > 0)) ServerColumn.Width = _settings.ListColumns.FirstOrDefault(c => c.Key == "server")?.Width is > 0 and var saved ? saved : 150;
     }
 }

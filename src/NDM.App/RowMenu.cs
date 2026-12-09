@@ -36,7 +36,7 @@ public static class RowMenu
             Properties: single && !first.IsTorrent,
             Resume: rows.Any(r => r.CanResume),
             Stop: rows.Any(r => r.CanPause),
-            RefreshAddress: single && !first.IsTorrent && !first.IsComplete,
+            RefreshAddress: single && first.CanChangeLink,
             Redownload: http.Length > 0 && http.Length == rows.Count && http.All(r => r.Status is "Completed" or "Failed" or "Paused" or "Canceled"),
             SpeedLimit: single && !first.IsTorrent && !first.IsComplete,
             Schedule: single && !first.IsTorrent && !first.IsComplete,

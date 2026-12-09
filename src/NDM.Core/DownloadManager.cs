@@ -80,6 +80,7 @@ public sealed partial class DownloadManager : IDisposable
         try { LoadQueues(); Restore(); }
         catch { ownership.Dispose(); client.Dispose(); throw; }
         timer = new Timer(Tick, null, TimeSpan.Zero, TimeSpan.FromMilliseconds(200));
+        ResumeChecksumChecks();
     }
 
     public Task<DownloadJob> AddAsync(DownloadRequest request) => AddScheduledAsync(request, null);
@@ -132,11 +133,16 @@ public sealed partial class DownloadManager : IDisposable
 
     private Work CreateWorkLocked(DownloadRequest request, DateTimeOffset? scheduledAt, bool startPaused)
     {
-            var uri = new Uri(request.Url);
+            var ftp = FtpAddress.IsFtpScheme(request.Url);
+            // 2.1.0: a sound track goes only with a plain HTTP(S) file and only when it passes the same strict check as in the host and the bridge; otherwise it is dropped.
+            if (request.Audio is not null) request = request with { Audio = ftp || request.Youtube is not null || request.StreamKind != StreamKind.None ? null : NDM.Protocol.PairAudioLink.Check(request.Audio, request.Url, options.AllowLoopbackPair) };
+            if (request.Audio is not null) request = request with { AutoName = false };
+            // 2.1.0: an FTP password in the link is kept apart from the address (the job's address, the list and the queue file never hold it).
+            if (ftp) { var target = FtpAddress.Parse(request.Url); request = request with { Url = target.DisplayUrl, Password = request.Password ?? target.Password, AutoName = false }; }
             // Provisional name from the URL; the real one is settled from the server's answer when the transfer starts.
             var streamJob = request.StreamKind != StreamKind.None;
-            var candidate = request.Youtube is not null ? request.FileName ?? "YouTube video.mkv" : streamJob ? StreamNaming.Provisional(request) : request.FileName ?? FileNameResolver.Resolve(uri, null, null, null).Name;
-            if (streamJob || request.Youtube is not null) request = request with { AutoName = request.Youtube?.Preset is not null && request.FileName is null }; // a preset job without a name takes the video title when it finishes
+            var candidate = request.Youtube is not null ? request.FileName ?? "YouTube video.mkv" : streamJob ? StreamNaming.Provisional(request) : request.FileName ?? (ftp ? FtpAddress.Parse(request.Url).FileName : FileNameResolver.Resolve(new Uri(request.Url), null, null, null).Name);
+            if (streamJob || request.Youtube is not null) request = request with { AutoName = (request.Youtube?.Preset is not null || request.Youtube?.Clip is not null) && request.FileName is null }; // a preset job without a name takes the video title when it finishes
             else if (request.FileName is null && !request.AutoName) request = request with { AutoName = true };
             string name, targetDir;
             if (request.TargetDirectory is { } custom)
@@ -161,9 +167,10 @@ public sealed partial class DownloadManager : IDisposable
                     FilePath = Path.Combine(targetDir, name), ScheduledAt = scheduledAt,
                     Referer = request.Referer, PageUrl = request.PageUrl, Package = request.Package, AddedAt = DateTimeOffset.UtcNow, Stream = request.StreamKind,
                     Status = startPaused ? "Paused" : scheduledAt > DateTimeOffset.UtcNow ? "Scheduled" : "Queued",
-                    QueueId = ResolveQueueLocked(request.QueueId)
+                    QueueId = ResolveQueueLocked(request.QueueId), PastedChecksum = request.Checksum, IsPair = request.Audio is not null
                 }
             };
+            if (request.Audio is not null) { work.NameWasOpen = false; SetPairProgressLocked(work); }
         return work;
     }
 
@@ -191,6 +198,23 @@ public sealed partial class DownloadManager : IDisposable
             var w = Find(id);
             if (w.Job.Status is "Completed" or "Downloading" or "Processing") return;
             w.Job.Error = null; ClearErrorCode(w.Job);
+            w.Job.Status = w.Job.ScheduledAt > DateTimeOffset.UtcNow ? "Scheduled" : "Queued";
+            OnUserResumedLocked(w);
+            SaveLocked();
+        }
+        Notify(); Tick(null);
+    }
+
+    /// <summary>2.1.0: the user agreed to start over after the file on the server changed (<see cref="FileChangedCode"/>): the saved parts are deleted and the job is queued again from byte 0. Never called by the engine itself.</summary>
+    public void StartOver(string id)
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            var w = Find(id);
+            if (w.Job.Status is not ("Failed" or "Paused")) return;
+            ResetParts(w); ResetPairLocked(w);
+            w.Job.Error = null; ClearErrorCode(w.Job); w.Job.NoticeCode = null; w.Job.Notice = null; w.Job.NoticeNumber = 0;
             w.Job.Status = w.Job.ScheduledAt > DateTimeOffset.UtcNow ? "Scheduled" : "Queued";
             OnUserResumedLocked(w);
             SaveLocked();
@@ -269,12 +293,12 @@ public sealed partial class DownloadManager : IDisposable
         Work w; string path;
         lock (gate)
         {
-            ThrowIfDisposed(); w = Find(id); w.Removed = true;
+            ThrowIfDisposed(); w = Find(id); w.Removed = true; CancelChecksumLocked(w);
             path = w.Job.FilePath;
             w.Cancellation?.Cancel(); jobs.Remove(w);
             ForgetInQueueLocked(w); // 2.0.0: a removed download can no longer hold its queue or wait first in line
             SaveLocked();
-            if (w.Runner == null) DeletePartial(w);
+            if (w.Runner == null) { DeletePartial(w); if (w.Request.Audio is not null) DeletePairFolderQuick(w); }
         }
         Notify();
         if (!deleteFile) return new RemoveResult(true, FileDeleteOutcome.NotRequested, null);
@@ -387,6 +411,8 @@ public sealed partial class DownloadManager : IDisposable
             ThrowIfDisposed();
             var w = Find(id);
             if (w.Job.Status == "Completed") throw new InvalidOperationException("A completed download has no address to refresh.");
+            if (w.Request.Audio is not null) throw new InvalidOperationException("A video with a separate sound track has two addresses; its address cannot be refreshed.");
+            if (FtpAddress.IsFtpScheme(w.Request.Url) || FtpAddress.IsFtpScheme(newUrl)) throw new ArgumentException("The address of an FTP download cannot be refreshed, and an HTTP download cannot become an FTP one.");
             var updated = w.Request with { Url = newUrl };
             ValidateRequest(updated);
             if (updated.Youtube is not null) updated = updated with { Url = YoutubeUrls.Canonical(updated.Url) };
@@ -410,7 +436,7 @@ public sealed partial class DownloadManager : IDisposable
             ThrowIfDisposed();
             var w = Find(id);
             if (w.Job.Status == "Completed") throw new InvalidOperationException("A completed download has nothing to refresh.");
-            if (w.Request.Youtube is not null || w.Request.StreamKind != StreamKind.None) throw new InvalidOperationException("Only a plain file download can take sign-in details from the browser.");
+            if (w.Request.Youtube is not null || w.Request.StreamKind != StreamKind.None || FtpAddress.IsFtpScheme(w.Request.Url) || w.Request.Audio is not null) throw new InvalidOperationException("Only a plain file download can take sign-in details from the browser.");
             var updated = w.Request with { Url = clean.Url, Cookie = clean.Cookie, Referer = clean.Referer ?? w.Request.Referer, UserAgent = clean.UserAgent ?? w.Request.UserAgent, Accept = clean.Accept ?? w.Request.Accept, AcceptLanguage = clean.AcceptLanguage ?? w.Request.AcceptLanguage };
             ValidateRequest(updated);
             w.Job.Status = "Paused"; w.Job.SpeedBytesPerSecond = 0;
@@ -438,7 +464,8 @@ public sealed partial class DownloadManager : IDisposable
         {
             ThrowIfDisposed();
             var w = Find(id);
-            ResetParts(w);
+            CancelChecksumLocked(w); ResetChecksumStateLocked(w.Job);
+            ResetParts(w); ResetPairLocked(w);
             w.Job.Error = null; ClearErrorCode(w.Job); w.Job.ScheduledAt = null; w.Job.Status = "Queued";
             SaveLocked();
         }
@@ -523,56 +550,8 @@ public sealed partial class DownloadManager : IDisposable
         {
             if (w.Request.Youtube is not null) { await RunYoutubeAsync(w, token).ConfigureAwait(false); return; }
             if (w.Request.StreamKind != StreamKind.None && await RunStreamAsync(w, token).ConfigureAwait(false)) return; // false = the stream turned out to be one plain file: carry on below
-            var memory = MemoryOf(w.Request.Url);
-            lock (gate)
-            {
-                w.Ladder = new LadderState(memory.Working ?? default);
-                w.Trail.Clear(); w.Job.Attempts = null; w.BadThisRun.Clear(); w.ActiveUrl = null; w.SwitchRequested = false;
-                w.ConnLimit = Math.Min(w.ConnLimit > 0 ? w.ConnLimit : options.MaxSegments, memory.MaxConnections ?? int.MaxValue);
-            }
-            for (var attempt = 0; ; attempt++)
-            {
-                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(token); // 2.0.0: a switch of source stops this attempt only
-                var attemptToken = attemptCts.Token;
-                lock (gate) w.AttemptCts = attemptCts;
-                try
-                {
-                    token.ThrowIfCancellationRequested();
-                    Probe probe;
-                    lock (gate) { w.Probing = true; w.Job.ResumeSupported = null; }
-                    try { probe = await ProbeOrSavedAsync(w, attemptToken).ConfigureAwait(false); }
-                    finally { lock (gate) w.Probing = false; }
-                    lock (gate) w.Job.ResumeSupported = probe.Ranges;
-                    if (probe.Description is not null) SettleName(w, probe.Description, null);
-                    if (probe.Open is not null)
-                    {
-                        // The first answer is already the whole file (the server ignores Range, or a plain request was the one that worked): it is the single connection.
-                        using (probe.Open) { ResetParts(w); await DownloadStreamingAsync(w, attemptToken, probe.Open).ConfigureAwait(false); }
-                    }
-                    else if (probe.Ranges)
-                    {
-                        PrepareSegments(w, probe);
-                        try { await DownloadSegmentsAsync(w, probe, attemptToken).ConfigureAwait(false); }
-                        catch (RangeRejectedException) when (probe.SourceUrl is null)
-                        {
-                            lock (gate) w.Job.ResumeSupported = false;
-                            ResetParts(w);
-                            await DownloadStreamingAsync(w, token).ConfigureAwait(false);
-                        }
-                    }
-                    else { ResetParts(w); await DownloadStreamingAsync(w, token).ConfigureAwait(false); }
-                    token.ThrowIfCancellationRequested();
-                    lock (gate) { w.AttemptCts = null; w.SwitchRequested = false; } // from here on the pieces are joined: no more switching
-                    await PublishAsync(w, token).ConfigureAwait(false);
-                    break;
-                }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested && TakeSwitch(w)) { attempt--; } // the user picked another source: go on from the saved parts
-                catch (Exception ex) when (!token.IsCancellationRequested && FailOver(w, ex)) { attempt--; } // the source failed: Automatic tries the next one without using up a retry
-                catch (Exception ex) when (!token.IsCancellationRequested && IsRetryable(ex) && attempt < options.RetryCount && w.Request.StreamKind == StreamKind.None)
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(4000, 250 * (1 << attempt))), token).ConfigureAwait(false);
-                }
-            }
+            if (w.Request.Audio is not null) { await RunPairAsync(w, token).ConfigureAwait(false); return; } // 2.1.0: a video-only file and its sound, joined into one file
+            await RunPlainAsync(w, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
@@ -582,6 +561,10 @@ public sealed partial class DownloadManager : IDisposable
                 if (!w.Removed && w.Job.Status is "Downloading" or "Processing")
                 {
                     w.Job.Status = "Failed"; w.Job.Error = ex.Message; if (ex is not WrongContentException { DetectedStream: not StreamKind.None }) w.Request = w.Request with { Cookie = null }; // a playlist that came back instead of a file keeps its cookie in memory (never saved: a Failed job is stored without it) so "Download as stream" can send it again
+                    if (ex is StalledException stalledEx) { w.Job.ErrorCode = stalledEx.NoAnswer ? NoAnswerCode : StalledCode; w.Job.ErrorStatus = stalledEx.Seconds; }
+                    if (ex is FileChangedException) w.Job.ErrorCode = FileChangedCode;
+                    if (ex is PairJoinException pairJoin) w.Job.ErrorCode = pairJoin.ToolMissing ? PairToolCode : PairJoinCode;
+                    if (ex is FtpException ftpFailure) w.Job.ErrorCode = ftpFailure.Code;
                     if (ex is ChecksumMismatchException) { w.Job.ErrorCode = ChecksumCode; RejectUsedMirrors(w); ResetParts(w); }
                     if (ex is InsufficientDiskSpaceException space) { w.Job.ErrorCode = DiskSpaceCode; w.Job.ErrorExpectedBytes = space.NeededBytes; w.Job.ErrorReceivedBytes = space.FreeBytes; }
                     if (ex is HttpRequestException { StatusCode: { } failedStatus })
@@ -598,7 +581,7 @@ public sealed partial class DownloadManager : IDisposable
         }
         finally
         {
-            bool removed;
+            bool removed, finished = false;
             lock (gate)
             {
                 if (w.Job.Status is "Downloading" or "Processing") w.Job.Status = "Paused";
@@ -607,14 +590,80 @@ public sealed partial class DownloadManager : IDisposable
                 w.AttemptCts = null; w.Cancellation?.Dispose(); w.Cancellation = null; w.Runner = null; activeJobs.Remove(w);
                 removed = w.Removed;
                 if (!removed && w.Job.Status == "Completed" && !disposed) { try { OnSlotFreedByCompletionLocked(w); } catch (IOException ex) { LastPersistenceError = ex.Message; } }
+                finished = !removed && w.Job.Status == "Completed" && w.Request.Checksum is not null;
                 try { SaveLocked(); } catch (Exception ex) { LastPersistenceError = ex.Message; }
             }
+            if (finished) StartChecksumCheck(w); // 2.1.0: a pasted checksum is checked in the background after Processing
+            if (removed) DeletePairFolder(w); // 2.1.0: the halves of a removed pair
             if (removed) await DeletePartialRetryAsync(w).ConfigureAwait(false); // 2.0.0: handles may still be closing; retry, and remember what could not be removed for the next start
             Notify();
         }
     }
 
-    private static ExpectedContent ExpectedFor(Work w) => new(w.Request.ExpectedSize, w.Request.ExpectedMime, w.NameWasOpen ? null : w.Job.FileName); // an open (automatic) name carries no information about the content
+    /// <summary>One plain file transfer (HTTP or FTP): probe, parts, the stall and retry rules, then Processing. 2.1.0: also each half of a video+audio pair.</summary>
+    private async Task RunPlainAsync(Work w, CancellationToken token)
+    {
+        var memory = MemoryOf(w.Request.Url);
+        lock (gate)
+        {
+            w.Ladder = new LadderState(memory.Working ?? default);
+            w.Trail.Clear(); w.Job.Attempts = null; w.BadThisRun.Clear(); w.ActiveUrl = null; w.SwitchRequested = false;
+            w.ConnLimit = Math.Min(w.ConnLimit > 0 ? w.ConnLimit : options.MaxSegments, memory.MaxConnections ?? int.MaxValue);
+        }
+        var stall = new StallState();
+        lock (gate) { w.Job.NoticeCode = null; w.Job.Notice = null; w.Job.NoticeNumber = 0; }
+        foreach (var seg in w.Segments) seg.Reason = null;
+        for (var attempt = 0; ; attempt++)
+        {
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(token); // 2.0.0: a switch of source stops this attempt only
+            var attemptToken = attemptCts.Token;
+            lock (gate) w.AttemptCts = attemptCts;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                Probe probe;
+                lock (gate) { w.Probing = true; w.Job.ResumeSupported = null; }
+                try { probe = IsFtp(w) ? await FtpProbeAsync(w, attemptToken).ConfigureAwait(false) : await ProbeOrSavedAsync(w, attemptToken).ConfigureAwait(false); }
+                finally { lock (gate) w.Probing = false; }
+                lock (gate) w.Job.ResumeSupported = probe.Ranges;
+                if (probe.Description is not null) SettleName(w, probe.Description, null);
+                if (probe.Open is not null)
+                {
+                    // The first answer is already the whole file (the server ignores Range, or a plain request was the one that worked): it is the single connection.
+                    using (probe.Open) { ResetParts(w); await DownloadStreamingAsync(w, attemptToken, probe.Open).ConfigureAwait(false); }
+                }
+                else if (probe.Ranges)
+                {
+                    PrepareSegments(w, probe);
+                    try { await DownloadSegmentsAsync(w, probe, attemptToken).ConfigureAwait(false); }
+                    catch (RangeRejectedException) when (probe.SourceUrl is null)
+                    {
+                        lock (gate) w.Job.ResumeSupported = false;
+                        ResetParts(w);
+                        await DownloadStreamingAsync(w, token).ConfigureAwait(false);
+                    }
+                }
+                else { ResetParts(w); await DownloadStreamingAsync(w, token).ConfigureAwait(false); }
+                token.ThrowIfCancellationRequested();
+                lock (gate) { w.AttemptCts = null; w.SwitchRequested = false; } // from here on the pieces are joined: no more switching
+                await PublishAsync(w, token).ConfigureAwait(false);
+                break;
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && TakeSwitch(w)) { attempt--; } // the user picked another source: go on from the saved parts
+            catch (Exception ex) when (!token.IsCancellationRequested && FailOver(w, ex)) { attempt--; } // the source failed: Automatic tries the next one without using up a retry
+            catch (StalledException stalled) when (!token.IsCancellationRequested && w.Request.StreamKind == StreamKind.None && NoteStall(w, stall, stalled, memory))
+            {
+                attempt--; // a silent host is waited out on its own schedule and does not use up the ordinary retries
+                await Task.Delay(stall.Delay, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested && IsRetryable(ex) && attempt < options.RetryCount && w.Request.StreamKind == StreamKind.None)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(4000, 250 * (1 << attempt))), token).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static ExpectedContent ExpectedFor(Work w) => new(w.Request.ExpectedSize, w.Request.ExpectedMime, w.NameWasOpen || w.Request.Audio is not null ? null : w.Job.FileName); // an open (automatic) name carries no information about the content; 2.1.0: neither does the final name of a pair (each half has its own type)
 
     private static string? AnnouncedName(HttpResponseMessage response) => FileNameResolver.FromContentDisposition(RawHeader(response, "Content-Disposition"));
 
@@ -633,7 +682,7 @@ public sealed partial class DownloadManager : IDisposable
 
     // A refusal in the 400s (except "timed out" and "slow down") will not change by asking again the same way; the compatibility ladder already tried other shapes.
     private static bool IsRetryable(Exception ex) => ex is HttpRequestException { StatusCode: { } status } ? (int)status is >= 500 or 408 or 429
-        : ex is (IOException and not InsufficientDiskSpaceException and not ChecksumMismatchException) or HttpRequestException or OperationCanceledException;
+        : ex is (IOException and not InsufficientDiskSpaceException and not ChecksumMismatchException and not FileChangedException and not FtpException { Fatal: true }) or HttpRequestException or OperationCanceledException;
 
     private HttpRequestMessage Request(Work w, RequestVariant variant = default) => BuildMessage(HttpMethod.Get, w.Request, variant);
 
@@ -716,7 +765,9 @@ public sealed partial class DownloadManager : IDisposable
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 timeout.CancelAfter(options.RequestTimeout);
                 var clock = Stopwatch.StartNew();
-                var response = await client.SendAsync(current, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+                HttpResponseMessage response;
+                try { response = await client.SendAsync(current, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested) { throw new StalledException(WaitSeconds(), true); }
                 latencies.AddOrUpdate(response, (int)Math.Min(int.MaxValue, clock.ElapsedMilliseconds));
                 if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Redirect or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect) || response.Headers.Location == null)
                     return response;
@@ -799,7 +850,11 @@ public sealed partial class DownloadManager : IDisposable
     {
         lock (gate)
         {
-            if (w.Total != probe.Length || w.ETag != probe.ETag || w.Modified != probe.Modified || (w.ResolvedUrl != null && w.ResolvedUrl != probe.ResolvedUrl) || !ValidSegments(w)) ResetParts(w);
+            var identityChanged = w.Total != probe.Length || w.ETag != probe.ETag || w.Modified != probe.Modified;
+            // 2.1.0: another file than the one the saved parts belong to is never replaced silently: with bytes on disk the job stops and asks (the parts stay until the user agrees).
+            if (identityChanged && (w.ETag is not null || w.Modified is not null) && w.Segments.Sum(x => x.Done) > 0 && ValidSegments(w)) throw new FileChangedException();
+            if (identityChanged || (w.ResolvedUrl != null && w.ResolvedUrl != probe.ResolvedUrl) || !ValidSegments(w)) ResetParts(w);
+            foreach (var each in w.Segments) { each.Verified = false; each.Reason = null; }
             if (w.Segments.Count == 0 && w.Segments.Sum(x => x.Done) == 0) w.PartsRoot = null;
             PreparePartsRoot(w);
             if (w.Segments.Count == 0)
@@ -835,33 +890,93 @@ public sealed partial class DownloadManager : IDisposable
         return w.Segments.Count > 0 && offset == w.Total;
     }
 
+    /// <summary>2.1.0: one connection for one part. A part that is resumed inside is first compared with the server (the last up to 64 KB on disk against the same bytes from the server); when they differ
+    /// the part is emptied and fetched from its start, with a plain note in the details. Other parts are untouched.</summary>
     private async Task SegmentAsync(Work w, Segment segment, Probe probe, CancellationToken token)
     {
         if (segment.Done == segment.Length) return;
+        segment.Reason = null; // memory-only flags: no lock on the transfer's start-up path
+        if (await SegmentOnceAsync(w, segment, probe, token).ConfigureAwait(false)) return;
+        await SegmentOnceAsync(w, segment, probe, token).ConfigureAwait(false); // the part was emptied: this time it starts from byte 0 and there is nothing to compare
+    }
+
+    /// <summary>Longest stretch of the part on disk that is compared with the server before a resume goes on.</summary>
+    public const int OverlapBytes = 64 * 1024;
+
+    /// <summary>False when the bytes on disk did not match the server (the part is emptied and the caller asks again); true when the part was written to its end.</summary>
+    private async Task<bool> SegmentOnceAsync(Work w, Segment segment, Probe probe, CancellationToken token)
+    {
+        if (probe.Ftp) return await FtpSegmentOnceAsync(w, segment, token).ConfigureAwait(false);
         var start = segment.Start + segment.Done;
         var end = segment.Start + segment.Length - 1;
+        var overlap = segment.Done > 0 && !segment.Verified ? (int)Math.Min(OverlapBytes, segment.Done) : 0;
+        var requested = start - overlap;
         var foreign = probe.SourceUrl is not null; // 2.0.0: a mirror: its size was checked, the validators of the original address do not apply
         using var request = foreign ? MirrorRequest(w, probe.SourceUrl!, CurrentVariant(w) with { NoRange = false }) : Request(w, CurrentVariant(w) with { NoRange = false });
-        request.Headers.Range = new RangeHeaderValue(start, end);
+        request.Headers.Range = new RangeHeaderValue(requested, end);
+        // 2.1.0: every ranged request carries the validator the saved parts were made with (the probe's, which equals the saved one: a different one stopped the job before this point).
         if (!foreign) request.Headers.IfRange = probe.ETag != null ? new RangeConditionHeaderValue(probe.ETag) : new RangeConditionHeaderValue(probe.Modified!.Value);
         using var response = await SendAsync(request, token, ExpectedFor(w)).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.PartialContent)
         {
-            if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable) throw new RangeRejectedException();
+            // A whole-file answer to a request with If-Range means the file is not the one the parts belong to. With bytes on disk the job stops and asks; with nothing saved the old fallback applies.
+            if (response.StatusCode == HttpStatusCode.OK && !foreign) { lock (gate) { segment.Reason = "changed"; if (w.Segments.Sum(x => x.Done) > 0) throw new FileChangedException(); } }
+            if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable) { lock (gate) segment.Reason ??= "range"; throw new RangeRejectedException(); }
             // The first request worked, so a refusal now is most likely a limit on connections for this link: the coordinator lowers the number of connections and retries.
             if (CompatibilityLadder.IsConnectionLimitStatus(response.StatusCode)) throw new SegmentRefusedException(response.StatusCode, CompatibilityLadder.Delay(response.StatusCode, response.Headers.RetryAfter, DateTimeOffset.UtcNow, options.LadderPause, options.MaxRetryAfter));
             response.EnsureSuccessStatusCode();
         }
         var range = response.Content.Headers.ContentRange;
-        if ((!foreign && response.RequestMessage?.RequestUri?.AbsoluteUri != probe.ResolvedUrl) || range?.Unit != "bytes" || range.From != start || range.To != end || range.Length != probe.Length ||
-            (response.Content.Headers.ContentLength != null && response.Content.Headers.ContentLength != end - start + 1) ||
+        if ((!foreign && response.RequestMessage?.RequestUri?.AbsoluteUri != probe.ResolvedUrl) || range?.Unit != "bytes" || range.From != requested || range.To != end || range.Length != probe.Length ||
+            (response.Content.Headers.ContentLength != null && response.Content.Headers.ContentLength != end - requested + 1) ||
             response.Content.Headers.ContentEncoding.Any(e => !e.Equals("identity", StringComparison.OrdinalIgnoreCase)) ||
             (!foreign && (probe.ETag != null ? response.Headers.ETag?.ToString() != probe.ETag : response.Content.Headers.LastModified != probe.Modified)))
+        {
+            lock (gate) segment.Reason = "changed";
             throw new RangeRejectedException();
+        }
         using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        return await PumpSegmentAsync(w, segment, input, overlap, true, token).ConfigureAwait(false);
+    }
+
+    /// <summary>2.1.0: writes one part from a stream that starts at the saved position less <paramref name="overlap"/> bytes: those bytes are compared with the part file first (a mismatch empties the part and returns false), the rest is written until the part is full. Shared by HTTP ranges and FTP.</summary>
+    private async Task<bool> PumpSegmentAsync(Work w, Segment segment, Stream input, int overlap, bool checkTrailing, CancellationToken token)
+    {
+        var buffer = new byte[63488];
+        if (overlap > 0)
+        {
+            var fresh = new byte[overlap]; var got = 0;
+            while (got < overlap)
+            {
+                var n = await ReadAsync(input, fresh.AsMemory(got, overlap - got), token).ConfigureAwait(false);
+                if (n == 0) throw new IOException("The server truncated a range response.");
+                got += n;
+            }
+            var saved = new byte[overlap];
+            await using (var check = new FileStream(PartFile(w, segment.PartId!.Value), FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.Asynchronous))
+            {
+                check.Position = segment.Done - overlap;
+                var read = 0;
+                while (read < overlap) { var n = await check.ReadAsync(saved.AsMemory(read, overlap - read), token).ConfigureAwait(false); if (n == 0) break; read += n; }
+                if (read < overlap) saved = Array.Empty<byte>();
+            }
+            if (!fresh.AsSpan().SequenceEqual(saved))
+            {
+                int number;
+                lock (gate)
+                {
+                    number = w.Segments.IndexOf(segment) + 1;
+                    segment.Done = 0; segment.Verified = true; segment.Reason = "mismatch"; UpdateProgressLocked(w);
+                    w.Job.NoticeCode = "part-mismatch"; w.Job.NoticeNumber = number; w.Job.Notice = $"Part {number} did not match the server, fetching it again.";
+                    AddTrail(w, $"Part {number} did not match the server, fetched again");
+                }
+                await using (var empty = new FileStream(PartFile(w, segment.PartId!.Value), FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read)) empty.SetLength(0);
+                return false;
+            }
+        }
+        segment.Verified = true;
         await using var output = new FileStream(PartFile(w, segment.PartId!.Value), FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read, 1, FileOptions.Asynchronous);
         output.SetLength(segment.Done); output.Position = segment.Done;
-        var buffer = new byte[63488];
         long nextSpaceCheck = segment.Done + options.SpaceCheckIntervalBytes;
         while (segment.Done < segment.Length)
         {
@@ -877,8 +992,9 @@ public sealed partial class DownloadManager : IDisposable
                 EnsureDiskSpace(w, w.Total, done, largest); // 2.0.0: a drive that fills up while the transfer runs stops it with the drive and the numbers
             }
         }
-        if (await ReadAsync(input, buffer.AsMemory(0, 1), token).ConfigureAwait(false) != 0) throw new RangeRejectedException();
+        if (checkTrailing && await ReadAsync(input, buffer.AsMemory(0, 1), token).ConfigureAwait(false) != 0) throw new RangeRejectedException();
         await output.FlushAsync(token).ConfigureAwait(false);
+        return true;
     }
 
     private RequestVariant CurrentVariant(Work w) { lock (gate) return w.Ladder.Current; }
@@ -895,6 +1011,7 @@ public sealed partial class DownloadManager : IDisposable
 
     private async Task DownloadStreamingBodyAsync(Work w, CancellationToken token, HttpResponseMessage? open)
     {
+        if (IsFtp(w)) { await FtpStreamAsync(w, token).ConfigureAwait(false); return; }
         // The first answer of the run is used as it is; otherwise a plain GET goes through the same compatibility ladder as the probe.
         var response = open ?? (await SendFirstAsync(w, false, token).ConfigureAwait(false)).Response;
         try { await StreamAsync(w, response, token).ConfigureAwait(false); }
@@ -956,6 +1073,8 @@ public sealed partial class DownloadManager : IDisposable
     public const string DiskSpaceCode = "disk-space";
     /// <summary>2.0.0: the finished file did not match its published checksum (ErrorCode of the failed job).</summary>
     public const string ChecksumCode = "checksum";
+    /// <summary>2.1.0: error codes of a job that stopped because the server went silent (ErrorStatus = seconds waited), did not answer a request, or serves a different file than the saved parts.</summary>
+    public const string StalledCode = "stalled", NoAnswerCode = "no-answer", FileChangedCode = "file-changed";
 
     /// <summary>One drive that does not have the free space a download needs.</summary>
     public sealed record SpaceShortage(string Drive, long NeededBytes, long FreeBytes, bool IsTemporaryFolder);
@@ -1028,7 +1147,38 @@ public sealed partial class DownloadManager : IDisposable
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(options.RequestTimeout);
-        return await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
+        try { return await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested) { throw new StalledException(WaitSeconds(), false); }
+    }
+
+    /// <summary>The no-data wait in whole seconds, for the failure text.</summary>
+    private int WaitSeconds() => (int)Math.Max(1, Math.Round(options.RequestTimeout.TotalSeconds));
+
+    private static readonly TimeSpan[] DefaultStallBackoff = { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60) };
+    private sealed class StallState { public int Total, InARow; public long LastBytes = -1; public TimeSpan Delay; }
+
+    /// <summary>2.1.0: the server went silent. True = try again after <c>state.Delay</c> (the parts are kept); false = give up with the plain message. The tries in a row start again whenever the bytes
+    /// on disk grew since the last stall (a host that stalls now and then but keeps giving data is not a failure); from the second stall of a run the connections for this host step down.</summary>
+    private bool NoteStall(Work w, StallState state, StalledException stalled, HostMemory memory)
+    {
+        var backoff = options.StallBackoff ?? DefaultStallBackoff;
+        lock (gate)
+        {
+            var bytes = w.Segments.Sum(s => s.Done);
+            state.InARow = bytes > state.LastBytes && state.LastBytes >= 0 ? 1 : state.InARow + 1;
+            state.LastBytes = bytes; state.Total++;
+            if (state.InARow > backoff.Count) return false;
+            state.Delay = backoff[state.InARow - 1];
+            var before = LimitOf(w);
+            var steps = "";
+            if (state.Total >= 2 && before > 1)
+            {
+                var after = CompatibilityLadder.ReduceConnections(before);
+                w.ConnLimit = after; memory.MaxConnections = after; steps = $", connections {before} to {after}";
+            }
+            AddTrail(w, $"{(stalled.NoAnswer ? "No answer" : "No data")} for {stalled.Seconds} s, trying again in {(int)Math.Ceiling(state.Delay.TotalSeconds)} s (try {state.InARow} of {backoff.Count}){steps}");
+        }
+        return true;
     }
 
     private async Task ThrottleAsync(Work w, int bytes, CancellationToken token)
@@ -1116,6 +1266,7 @@ public sealed partial class DownloadManager : IDisposable
                 if (ContentGuard.CheckHead(ExpectedFor(w), stagedHead, new FileInfo(staging).Length, null) is { } wrong) throw wrong; // never published under the requested name
             }
             if (w.Request.AutoName) SettleName(w, null, stagedHead);
+            if (w.Request.Audio is not null) { await KeepPairHalfAsync(w, staging, token).ConfigureAwait(false); return; } // 2.1.0: a half of a pair waits in the pair folder for the join
             lock (gate)
             {
                 token.ThrowIfCancellationRequested();
@@ -1187,7 +1338,7 @@ public sealed partial class DownloadManager : IDisposable
             w.SampleAt = Stopwatch.GetTimestamp(); w.SampleBytes = 0;
         }
     }
-    private static void UpdateProgressLocked(Work w) { w.Job.TotalBytes = w.Total; w.Job.DownloadedBytes = w.Segments.Sum(s => s.Done); }
+    private static void UpdateProgressLocked(Work w) { w.Job.TotalBytes = w.Total > 0 ? w.Total + w.PairBase + w.PairRest : 0; w.Job.DownloadedBytes = w.Segments.Sum(s => s.Done) + w.PairBase; } // 2.1.0: a pair shows one combined progress
     /// <summary>1.12.0: everything a transfer writes before the final rename (part files, the joined copy, stream pieces, the helper tool's temp) lives in one hidden work folder
     /// next to the file's destination, so a download to another drive never touches the system drive and the last step is a rename on the same volume. Only the small queue record stays in the state folder.</summary>
     internal const string WorkFolderSuffix = ".ndmpart";
@@ -1243,7 +1394,14 @@ public sealed partial class DownloadManager : IDisposable
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(disposed, this);
     private static void ValidateRequest(DownloadRequest request)
     {
-        if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) throw new ArgumentException("Only absolute HTTP(S) URLs are supported.");
+        if (FtpAddress.IsFtpScheme(request.Url))
+        {
+            try { FtpAddress.Parse(request.Url); } catch (FormatException ex) { throw new ArgumentException(ex.Message); }
+            if (request.Youtube is not null || request.StreamKind != StreamKind.None || request.Subtitles is not null) throw new ArgumentException("An FTP address cannot be a stream or a YouTube video.");
+            if (request.Password is { } pw && (pw.Length > FtpAddress.MaxPart || pw.Any(ch => ch < 0x20 || ch == 0x7F))) throw new ArgumentException("The FTP password is not allowed.");
+        }
+        else if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) throw new ArgumentException("Only absolute HTTP(S) and FTP(S) URLs are supported.");
+        if (request.Checksum is not null && UserChecksum.FromSaved(request.Checksum) is null) throw new ArgumentException(NotAChecksum);
         if (request.Youtube is not null)
         {
             YoutubeUrls.Canonical(request.Url); request.Youtube.Validate();
@@ -1263,15 +1421,16 @@ public sealed partial class DownloadManager : IDisposable
     {
         var records = jobs.Select(w => new SavedWork
         {
-            Id = w.Job.Id, Request = w.Request with { Cookie = null }, CookieProtected = w.Request.Cookie is { Length: > 0 } cookie && w.Job.Status is not ("Completed" or "Failed") ? CookieVault.Protect(cookie) : null,
+            Id = w.Job.Id, Request = w.Request with { Cookie = null, Password = null }, PasswordProtected = w.Request.Password is { Length: > 0 } ftpPassword ? CookieVault.Protect(ftpPassword) : null, ChecksumState = w.Job.ChecksumState.Length == 0 ? null : w.Job.ChecksumState, ChecksumActual = w.Job.ChecksumActual, CookieProtected = w.Request.Cookie is { Length: > 0 } cookie && w.Job.Status is not ("Completed" or "Failed") ? CookieVault.Protect(cookie) : null,
             FileName = w.Job.FileName, Status = w.Job.Status,
             Total = w.Total, ETag = w.ETag, Modified = w.Modified, ResolvedUrl = w.ResolvedUrl, Segments = w.Segments,
             ScheduledAt = w.Job.ScheduledAt, Error = w.Job.Error, ErrorCode = w.Job.ErrorCode, ErrorReceivedBytes = w.Job.ErrorReceivedBytes, ErrorExpectedBytes = w.Job.ErrorExpectedBytes, ErrorRedirected = w.Job.ErrorRedirected, ErrorStatus = w.Job.ErrorStatus, Attempts = w.Job.Attempts, SpeedLimit = w.SpeedLimit,
-            FilePath = w.Job.FilePath, AddedAt = w.Job.AddedAt,
+            FilePath = w.Job.FilePath, AddedAt = w.Job.AddedAt, CompletedAt = w.Job.CompletedAt, StartedAt = w.Job.StartedAt,
+            PairStage = w.PairStage, PairVideoUrl = w.PairVideo?.Url, PairVideoSize = w.PairVideo?.ExpectedSize, PairVideoMime = w.PairVideo?.ExpectedMime, PairVideoFile = w.PairVideoFile, PairAudioFile = w.PairAudioFile,
             StreamNote = w.Job.StreamNote, StreamSegments = w.Job.SegmentsTotal, StreamDone = w.Job.SegmentsDone, StreamDetected = w.Job.StreamDetected, DetectedStream = w.Job.DetectedStream, ErrorSegment = w.Job.ErrorSegment,
             AdditionalFiles = w.Job.AdditionalFiles.Count == 0 ? null : w.Job.AdditionalFiles.ToList(),
             WorkRoot = w.WorkRoot, PartsRoot = w.PartsRoot, QueueId = w.Job.QueueId,
-            Mirrors = w.Mirrors.Count == 0 ? null : w.Mirrors.ToList(), MirrorChoice = w.MirrorChoice, ExpectedHash = w.Expected is null ? null : w.Expected.Algorithm + ":" + w.Expected.Hex, ExpectedTrusted = w.ExpectedTrusted,
+            Mirrors = w.Mirrors.Count == 0 ? null : w.Mirrors.ToList(), LinkHistory = w.History.Count == 0 ? null : w.History.ToList(), MirrorChoice = w.MirrorChoice, ExpectedHash = w.Expected is null ? null : w.Expected.Algorithm + ":" + w.Expected.Hex, ExpectedTrusted = w.ExpectedTrusted,
             UsedMirrors = w.UsedMirrors.Count == 0 ? null : w.UsedMirrors.ToList(), MirrorUnverified = w.MirrorUnverified, ChecksumVerified = w.ChecksumVerified
         }).ToArray();
         var temporary = queuePath + ".tmp";
@@ -1279,6 +1438,12 @@ public sealed partial class DownloadManager : IDisposable
         { JsonSerializer.Serialize(file, records, JsonOptions); file.Flush(true); }
         File.Move(temporary, queuePath, true);
         lastSave = DateTimeOffset.UtcNow; LastPersistenceError = null;
+    }
+    /// <summary>2.1.0: the last-write time of a finished file, used as the finish time of jobs saved before CompletedAt existed; null when the file is gone or unreadable.</summary>
+    private static DateTimeOffset? FileTimeOf(string path)
+    {
+        try { return File.Exists(path) ? new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero) : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
     }
     private void Restore()
     {
@@ -1294,7 +1459,7 @@ public sealed partial class DownloadManager : IDisposable
                 for (var i = 0; i < r.Segments.Count; i++) r.Segments[i].PartId = i;
             // Cookie: the protected form wins; a plain cookie from an older queue.json is still accepted and is rewritten protected at the next save.
             var restoredCookie = CookieVault.TryUnprotect(r.CookieProtected) ?? r.Request.Cookie;
-            r.Request = r.Request with { Cookie = string.IsNullOrEmpty(restoredCookie) ? null : restoredCookie };
+            r.Request = r.Request with { Cookie = string.IsNullOrEmpty(restoredCookie) ? null : restoredCookie, Password = CookieVault.TryUnprotect(r.PasswordProtected) };
             ValidateRequest(r.Request);
             if (r.Request.Youtube is not null) r.Request = r.Request with { Url = YoutubeUrls.Canonical(r.Request.Url) };
             var name = DownloadFileNames.Sanitize(r.FileName);
@@ -1307,11 +1472,16 @@ public sealed partial class DownloadManager : IDisposable
                 NameWasOpen = r.Request.AutoName, WorkRoot = SavedWorkRoot(r.WorkRoot), PartsRoot = SavedWorkRoot(r.PartsRoot),
                 Request = r.Request, Total = r.Total, ETag = r.ETag, Modified = r.Modified,
                 Segments = r.Segments, ResolvedUrl = r.ResolvedUrl, SpeedLimit = r.SpeedLimit is > 0 ? r.SpeedLimit : null,
-                Job = new DownloadJob { IsYoutube = r.Request.Youtube is not null, Id = r.Id, Url = r.Request.Url, PageUrl = r.Request.PageUrl, Package = r.Request.Package, FileName = name, FilePath = SavedPath(r.FilePath, name) ?? Path.Combine(downloads, name), Status = status, ScheduledAt = r.ScheduledAt, Error = r.Error, ErrorCode = r.ErrorCode, ErrorReceivedBytes = r.ErrorReceivedBytes, ErrorExpectedBytes = r.ErrorExpectedBytes, ErrorRedirected = r.ErrorRedirected, ErrorStatus = r.ErrorStatus, Attempts = r.Attempts, Referer = r.Request.Referer, AddedAt = r.AddedAt, QueueId = ResolveQueueLocked(r.QueueId),
+                Job = new DownloadJob { IsYoutube = r.Request.Youtube is not null, Id = r.Id, Url = r.Request.Url, PageUrl = r.Request.PageUrl, Package = r.Request.Package, FileName = name, FilePath = SavedPath(r.FilePath, name) ?? Path.Combine(downloads, name), Status = status, ScheduledAt = r.ScheduledAt, Error = r.Error, ErrorCode = r.ErrorCode, ErrorReceivedBytes = r.ErrorReceivedBytes, ErrorExpectedBytes = r.ErrorExpectedBytes, ErrorRedirected = r.ErrorRedirected, ErrorStatus = r.ErrorStatus, Attempts = r.Attempts, Referer = r.Request.Referer, AddedAt = r.AddedAt, QueueId = ResolveQueueLocked(r.QueueId), PastedChecksum = UserChecksum.FromSaved(r.Request.Checksum)?.ToString(), ChecksumState = UserChecksum.FromSaved(r.Request.Checksum) is null || r.ChecksumState is not (ChecksumStates.Checking or ChecksumStates.Ok or ChecksumStates.Mismatch or ChecksumStates.Kept or ChecksumStates.Unreadable) ? "" : r.ChecksumState, ChecksumActual = r.ChecksumActual is { Length: <= 128 } actual && actual.All(Uri.IsHexDigit) ? actual : null,
                     Stream = r.Request.StreamKind, StreamNote = r.StreamNote, SegmentsTotal = r.StreamSegments, SegmentsDone = r.StreamDone, StreamDetected = r.StreamDetected, DetectedStream = r.DetectedStream, ErrorSegment = r.ErrorSegment,
                     AdditionalFiles = r.AdditionalFiles is { Count: > 0 } extra ? extra.Where(e => Path.IsPathFullyQualified(e)).ToArray() : Array.Empty<string>() }
             };
+            if (r.LinkHistory is { Count: > 0 } history) w.History.AddRange(history.Where(h => Uri.TryCreate(h, UriKind.Absolute, out var hu) && hu.Scheme is "http" or "https" && h.Length <= RefreshLink.MaxAddress).Take(MaxLinkHistory));
             RestoreMirrors(w, r.Mirrors, r.MirrorChoice, r.ExpectedHash, r.ExpectedTrusted, r.UsedMirrors, r.MirrorUnverified, r.ChecksumVerified);
+            RestorePairLocked(w, r); // 2.1.0: a video + sound pair goes on at its saved stage
+            // 2.1.0: the finish time; the status setter stamped "now" above, so it is set here from the saved value, else (older queue files) from the file's last-write time.
+            w.Job.StartedAt = r.StartedAt;
+            w.Job.CompletedAt = status == "Completed" ? r.CompletedAt ?? FileTimeOf(w.Job.FilePath) : r.CompletedAt;
             if (status == "Completed") { w.Job.TotalBytes = w.Job.DownloadedBytes = r.Total; }
             else
             {
@@ -1347,7 +1517,8 @@ public sealed partial class DownloadManager : IDisposable
         {
             if (disposed) return; disposed = true;
             timer.Dispose();
-            tasks = activeJobs.Select(w => w.Runner!).ToArray();
+            tasks = activeJobs.Select(w => w.Runner!).Concat(jobs.Where(j => j.ChecksumTask is not null).Select(j => j.ChecksumTask!)).ToArray();
+            foreach (var j in jobs) CancelChecksumLocked(j);
             foreach (var w in activeJobs)
             {
                 if (w.Job.Status is "Downloading" or "Processing") w.Job.Status = QueueLocked(w.Job.QueueId).Schedule is { Enabled: true } ? "Queued" : "Paused"; // 1.16.0: a download of a scheduled queue that the app closed on waits for the next window
@@ -1359,7 +1530,7 @@ public sealed partial class DownloadManager : IDisposable
         finally { client.Dispose(); ownership.Dispose(); }
     }
 
-    private sealed record Probe(bool Ranges, long Length, string? ETag, DateTimeOffset? Modified, string ResolvedUrl, NameProbeResult? Description = null, HttpResponseMessage? Open = null, ProbeExtras? Extras = null, string? SourceUrl = null);
+    private sealed record Probe(bool Ranges, long Length, string? ETag, DateTimeOffset? Modified, string ResolvedUrl, NameProbeResult? Description = null, HttpResponseMessage? Open = null, ProbeExtras? Extras = null, string? SourceUrl = null, bool Ftp = false);
     private sealed class SegmentRefusedException : IOException
     {
         public HttpStatusCode Status { get; }
@@ -1373,6 +1544,15 @@ public sealed partial class DownloadManager : IDisposable
         public LadderState(RequestVariant start) { Current = start; }
     }
     private sealed class HostMemory { public volatile bool HeadRefused, RangeRefused; public RequestVariant? Working; public int? MaxConnections; }
+    /// <summary>2.1.0: the server went silent for the no-data wait (or did not answer a request in time). Shown in plain words, never as a raw cancellation.</summary>
+    internal sealed class StalledException : IOException
+    {
+        public int Seconds { get; }
+        public bool NoAnswer { get; }
+        public StalledException(int seconds, bool noAnswer) : base((noAnswer ? "The server did not answer for " : "The server stopped sending data for ") + seconds + (seconds == 1 ? " second." : " seconds.")) { Seconds = seconds; NoAnswer = noAnswer; }
+    }
+    /// <summary>2.1.0: the file on the server is not the one the saved parts belong to (changed validator, or a plain 200 where a partial answer was asked for). The parts are kept until the user agrees to start over.</summary>
+    internal sealed class FileChangedException : IOException { public FileChangedException() : base("The file on the server has changed since this download started.") { } }
     private sealed class RangeRejectedException : IOException { public RangeRejectedException() : base("Server rejected or changed a byte range.") { } }
     private sealed class Work
     {
@@ -1404,12 +1584,17 @@ public sealed partial class DownloadManager : IDisposable
         public bool HasSpeedSample, Probing, Streaming;
         // 2.0.0 mirrors: the sources of the file (saved), the user's choice (null = Automatic, saved), the checksum the finished file must match (saved), and per-run state (not saved).
         public List<MirrorSource> Mirrors = new();
+        /// <summary>2.1.0: earlier addresses of the download (newest first), saved without cookies.</summary>
+        public List<string> History = new();
         public string? MirrorChoice;
         public ExpectedHash? Expected; public bool ExpectedTrusted;
         public List<string> UsedMirrors = new();
         public bool UsedMirror, MirrorUnverified, ChecksumVerified, MetalinkTried, SwitchRequested;
         public string? ActiveUrl; public int? PrimaryConnectMs;
         public CancellationTokenSource? AttemptCts;
+        /// <summary>2.1.0: the size an FTP server reported for the file (null = unknown); the background read of a pasted checksum and its cancel source.</summary>
+        public long? FtpLength;
+        public CancellationTokenSource? ChecksumCts; public Task? ChecksumTask;
         public readonly HashSet<string> BadThisRun = new();
         public LadderState Ladder = new(default);
         public readonly List<string> Trail = new();
@@ -1419,6 +1604,8 @@ public sealed partial class DownloadManager : IDisposable
         public int StreamActive, StreamLimit;
         public double SegmentRate; public int SegmentSample; public bool HasSegmentSample;
         public LadderState? StreamLadder;
+        // 2.1.0 pair (video + sound): the stage (saved), the finished halves in the pair folder (saved), the video's own address and type while the sound half runs (saved), and the bytes the progress adds (memory).
+        public int PairStage; public string? PairVideoFile, PairAudioFile; public PairVideoInfo? PairVideo; public long PairBase, PairRest;
     }
     private sealed class Segment
     {
@@ -1428,6 +1615,12 @@ public sealed partial class DownloadManager : IDisposable
         public long Start { get; set; }
         public long Length { get; set; }
         public long Done { get; set; }
+        /// <summary>2.1.0, memory only: why this connection is idle (stalled, dropped, refused, range, changed, mismatch); null = nothing to report.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string? Reason { get; set; }
+        /// <summary>2.1.0, memory only: the bytes already on disk were compared with the server in this run (or were written in it).</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool Verified { get; set; }
     }
     private sealed class SavedWork
     {
@@ -1452,6 +1645,14 @@ public sealed partial class DownloadManager : IDisposable
         public string? Attempts { get; set; }
         public long? SpeedLimit { get; set; }
         public string? FilePath { get; set; }
+        public DateTimeOffset? CompletedAt { get; set; }
+        public int PairStage { get; set; }
+        public string? PairVideoUrl { get; set; }
+        public long? PairVideoSize { get; set; }
+        public string? PairVideoMime { get; set; }
+        public string? PairVideoFile { get; set; }
+        public string? PairAudioFile { get; set; }
+        public DateTimeOffset? StartedAt { get; set; }
         public DateTimeOffset? AddedAt { get; set; }
         public string? StreamNote { get; set; }
         public int StreamSegments { get; set; }
@@ -1466,11 +1667,16 @@ public sealed partial class DownloadManager : IDisposable
         public string? QueueId { get; set; }
         /// <summary>2.0.0: other sources of the file (never with a cookie), the user's choice, the checksum the file must match, and what happened.</summary>
         public List<MirrorSource>? Mirrors { get; set; }
+        public List<string>? LinkHistory { get; set; }
         public string? MirrorChoice { get; set; }
         public string? ExpectedHash { get; set; }
         public bool ExpectedTrusted { get; set; }
         public List<string>? UsedMirrors { get; set; }
         public bool MirrorUnverified { get; set; }
         public bool ChecksumVerified { get; set; }
+        /// <summary>2.1.0: what the check of a pasted checksum found (the checksum itself is in the request), the checksum a mismatching file really has, and the FTP password in its protected form.</summary>
+        public string? ChecksumState { get; set; }
+        public string? ChecksumActual { get; set; }
+        public string? PasswordProtected { get; set; }
     }
 }

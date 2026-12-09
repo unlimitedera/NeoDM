@@ -46,6 +46,7 @@ async function run(label, extensionDir) {
     const id = (await call('Extensions.loadUnpacked', { path: extensionDir })).id;
     const sw = await wait(async () => (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url === `chrome-extension://${id}/background.js`), 'service worker');
     const worker = await attach(sw.targetId);
+    await require('./helpers/ext-safety.cjs').guardWorker(e => evaluate(worker, e), id);
     await wait(() => evaluate(worker, 'typeof chrome !== "undefined" && !!chrome.runtime && !!chrome.storage').catch(() => false), 'worker ready');
     await evaluate(worker, `(() => { chrome.runtime.connectNative = () => { const l = []; const port = { onMessage: { addListener: f => l.push(f) }, onDisconnect: { addListener() {} }, disconnect() {}, postMessage: req => { queueMicrotask(() => l.forEach(f => f(req.action === 'ping' ? { ok: true, youtube: true } : req.action === 'browser-sites' ? { ok: true, sites: [] } : { pending: true }))); } }; return port; }; return true; })()`);
     const stored = key => evaluate(worker, `chrome.storage.local.get(${JSON.stringify(key)}).then(r => JSON.stringify(r))`).then(JSON.parse);

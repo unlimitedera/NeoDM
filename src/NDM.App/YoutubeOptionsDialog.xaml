@@ -91,6 +91,12 @@
               <TextBlock Text="{loc:T youtube.subs.mode}" FontWeight="SemiBold" Margin="0,10,0,2"/>
               <RadioButton x:Name="SubEmbed" GroupName="YtSubMode" Content="{loc:T youtube.subs.embed}" IsChecked="True" Checked="Subtitle_Toggled" Foreground="{DynamicResource InkBrush}" Margin="0,2"/>
               <RadioButton x:Name="SubSeparate" GroupName="YtSubMode" Content="{loc:T youtube.subs.separate}" Checked="Subtitle_Toggled" Foreground="{DynamicResource InkBrush}" Margin="0,2"/>
+              <CheckBox x:Name="SubOnlyCheck" Content="{loc:T youtube.subs.only}" Checked="SubOnly_Toggled" Unchecked="SubOnly_Toggled" Foreground="{DynamicResource InkBrush}" Margin="0,2"/>
+              <TextBlock Text="{loc:T youtube.subs.format}" FontWeight="SemiBold" Margin="0,8,0,2"/>
+              <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight">
+                <RadioButton x:Name="SubSrt" GroupName="YtSubFormat" Content="SRT" IsChecked="True" Checked="Subtitle_Toggled" Foreground="{DynamicResource InkBrush}" Margin="0,2,16,2"/>
+                <RadioButton x:Name="SubVtt" GroupName="YtSubFormat" Content="VTT" Checked="Subtitle_Toggled" Foreground="{DynamicResource InkBrush}" Margin="0,2"/>
+              </StackPanel>
               <TextBlock x:Name="SubtitleWarning" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
             </StackPanel>
           </StackPanel>
@@ -99,6 +105,16 @@
           <StackPanel>
             <TextBlock Text="{loc:T youtube.pick.summary_title}" FontSize="11" Style="{StaticResource Muted}"/>
             <TextBox x:Name="Summary" Style="{StaticResource SelectableText}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="{loc:T youtube.pick.summary_title}"/>
+          </StackPanel>
+        </Border>
+        <Border x:Name="ClipPanel" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" CornerRadius="6" Padding="12,10" Margin="0,14,0,0">
+          <StackPanel>
+            <CheckBox x:Name="ClipCheck" Content="{loc:T clip.check.use}" FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}" Checked="Clip_Toggled" Unchecked="Clip_Toggled"/>
+            <StackPanel x:Name="ClipDetail" Visibility="Collapsed" Margin="0,8,0,0">
+              <Button x:Name="ClipChooseButton" Style="{StaticResource IconButton}" pstat:NavIcon.Data="{StaticResource IconClipCut}" Content="{loc:T clip.btn.choose}" Click="ClipChoose_Click" HorizontalAlignment="Left" MinWidth="190"/>
+              <TextBox x:Name="ClipSummary" Style="{StaticResource SelectableText}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="{loc:T clip.check.use}"/>
+              <TextBlock x:Name="ClipNote" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
           </StackPanel>
         </Border>
         <Label Content="{loc:T add.label.file_name_optional}" Target="{Binding ElementName=FileName}" Margin="0,8,0,0"/><TextBox x:Name="FileName"/>

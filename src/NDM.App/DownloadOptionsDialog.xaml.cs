@@ -142,6 +142,16 @@ public partial class DownloadOptionsDialog : Window
     /// Adding it now would duplicate the download, so the dialog is locked and says so; the user can only close it.</summary>
     public bool Expired { get; private set; }
     /// <summary>The address is on this computer or the local network: say so next to it (the page chose the address, not the user). Never blocks.</summary>
+    /// <summary>2.1.0 (item 42): the sound track of this video-only file; it is downloaded too and joined with the picture into one file.</summary>
+    public NDM.Protocol.PairAudio? PairAudio { get; private set; }
+    /// <summary>2.1.0: shows the 'video + audio' line with the combined size (when both sizes are known) instead of the browser's size of the picture alone.</summary>
+    public void ShowPair(NDM.Protocol.PairAudio audio)
+    {
+        PairAudio = audio;
+        long? combined = _browserSize is { } v && audio.Size is { } a ? v + a : null;
+        DetectedInfo.Text = combined is { } both ? Loc.T("capture.pair.note_size", DownloadRow.FormatBytes(both)) : Loc.T("capture.pair.note");
+        DetectedInfo.Visibility = Visibility.Visible;
+    }
     public void ShowPrivateNetworkWarning() => PrivateNetworkNotice.Visibility = Visibility.Visible;
     public bool PrivateNetworkWarningVisible => PrivateNetworkNotice.Visibility == Visibility.Visible;
     public void MarkExpired(string message)
@@ -329,7 +339,7 @@ public partial class DownloadOptionsDialog : Window
             // The user's own name, or the browser's, is kept as is. Only a name derived from the address alone that the server has not confirmed yet
             // stays open for the engine to refine from the server's answer when the transfer starts.
             bool open = !_nameEdited && _browserName is null && _seen is null;
-            Request = new DownloadRequest(url, name, metadata?.Referer, metadata?.Cookie, open, PathIsAuto ? null : savePath, _browserSize, _browserMime, _identity.UserAgent, _identity.Accept, _identity.AcceptLanguage, PageUrl: PageUrl);
+            Request = new DownloadRequest(url, name, metadata?.Referer, metadata?.Cookie, open, PathIsAuto ? null : savePath, _browserSize, _browserMime, _identity.UserAgent, _identity.Accept, _identity.AcceptLanguage, PageUrl: PageUrl, Audio: PairAudio);
             SavePath = savePath;
             
             var selectedCategory = (CategoryDropdown.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string;

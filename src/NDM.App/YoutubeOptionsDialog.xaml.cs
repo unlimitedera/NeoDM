@@ -152,6 +152,7 @@ public partial class YoutubeOptionsDialog : Window
         object? tip = ready ? null : Loc.T("youtube.need_info");
         StartButton.ToolTip = QueueButton.ToolTip = ScheduleButton.ToolTip = tip;
         Step2Label.Opacity = metadata is null ? 0.6 : 1;
+        UpdateClipAvailability();
     }
 
     // ---- 1.13.0 format picker ----
@@ -276,7 +277,7 @@ public partial class YoutubeOptionsDialog : Window
     public string SummaryText => Summary.Text;
     private void RefreshSummary()
     {
-        if (Summary is null || RemuxNote is null || SubtitleWarning is null || SubtitlesPanel is null || SubEmbed is null || SubSeparate is null) return; // still loading the window
+        if (Summary is null || RemuxNote is null || SubtitleWarning is null || SubtitlesPanel is null || SubEmbed is null || SubSeparate is null || SubOnlyCheck is null || SubVtt is null) return; // still loading the window
         if (picker is null || picker.Result is not { } r) { Summary.Text = ""; RemuxNote.Visibility = Visibility.Collapsed; return; }
         string core;
         var container = r.Extension.ToUpperInvariant();
@@ -287,7 +288,8 @@ public partial class YoutubeOptionsDialog : Window
         else core = Loc.T("youtube.summary.video_audio", HeightText(r.Height), container, r.AudioBitrate);
         if (r.EstimatedSize > 0) core += Loc.T("youtube.summary.size", YoutubeFormatPicker.Megabytes(r.EstimatedSize));
         var chosen = TickedSubtitles();
-        if (chosen.Count > 0 && r.Primary.Video) core += Loc.T(SubSeparate.IsChecked == true ? "youtube.summary.subs_separate" : "youtube.summary.subs_embedded", chosen.Count);
+        if (chosen.Count > 0 && SubOnlyCheck.IsChecked == true) core = Loc.T("youtube.summary.subs_only", chosen[0].Code, SubVtt.IsChecked == true ? "VTT" : "SRT");
+        else if (chosen.Count > 0 && r.Primary.Video) core += Loc.T(SubSeparate.IsChecked == true ? "youtube.summary.subs_separate" : "youtube.summary.subs_embedded", chosen.Count);
         Summary.Text = EndFix(core);
         RemuxNote.Text = r.NeedsRemux ? Loc.T("youtube.pick.remux", ContainerLabel(r.Selection.Container ?? r.Extension)) : "";
         RemuxNote.Visibility = r.NeedsRemux ? Visibility.Visible : Visibility.Collapsed;
@@ -351,6 +353,7 @@ public partial class YoutubeOptionsDialog : Window
         SubtitleListing listing;
         try { listing = await subtitleLister(seed.Url, cancel.Token).ConfigureAwait(false); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { listing = SubtitleListing.Empty; }
+        lastListing = listing;
         await OnUi(() =>
         {
             if (cancel.IsCancellationRequested || expired || metadata is null) return;
@@ -362,10 +365,53 @@ public partial class YoutubeOptionsDialog : Window
             ManualHeader.Visibility = ManualList.Visibility = manualItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             AutoHeader.Visibility = AutoScroll.Visibility = autoItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             SubtitleStatus.Text = Loc.T("youtube.subs.none_ticked");
-            RefreshSummary();
+            RefreshSummary(); ApplyQuickChoice();
         }).ConfigureAwait(false);
     }
     private SubtitleItem NewSubtitle(SubtitleLanguage language, bool yours) => new(language, yours);
+    private SubtitleListing lastListing = SubtitleListing.Empty;
+
+    // ---- 2.1.0, item 36: the choice made in the browser's video ribbon ----
+    private QuickSubtitleChoice? quickChoice;
+    /// <summary>True once the ribbon's language is ticked in the list (for tests and the status line).</summary>
+    public bool QuickChoiceApplied { get; private set; }
+    /// <summary>The language, subtitle file format and "subtitles only" choice the person made in the video ribbon. They are ticked when the list of languages arrives; the person can still change everything.</summary>
+    public void PreselectSubtitles(QuickSubtitleChoice? choice) { quickChoice = choice; QuickChoiceApplied = false; ApplyQuickChoice(); }
+    private void ApplyQuickChoice()
+    {
+        if (quickChoice is not { } c || QuickChoiceApplied || manualItems.Count + autoItems.Count == 0) return;
+        var first = c.Auto ? autoItems : manualItems; var second = c.Auto ? manualItems : autoItems;
+        var item = first.FirstOrDefault(i => i.Language.Code.Equals(c.Language, StringComparison.OrdinalIgnoreCase)) ?? second.FirstOrDefault(i => i.Language.Code.Equals(c.Language, StringComparison.OrdinalIgnoreCase));
+        if (item is null) return;
+        syncing = true;
+        try
+        {
+            foreach (var other in manualItems.Concat(autoItems)) other.IsTicked = false;
+            item.IsTicked = true;
+            (c.Format == SubtitleFormat.Vtt ? SubVtt : SubSrt).IsChecked = true;
+            (c.Only ? SubSeparate : SubEmbed).IsChecked = true;
+            SubOnlyCheck.IsChecked = c.Only;
+        }
+        finally { syncing = false; }
+        QuickChoiceApplied = true; RefreshSummary();
+    }
+    private void SubOnly_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (SubEmbed is null || SubSeparate is null) return;
+        bool only = SubOnlyCheck.IsChecked == true;
+        if (only) SubSeparate.IsChecked = true;
+        SubEmbed.IsEnabled = !only;
+        if (!syncing) RefreshSummary();
+    }
+    /// <summary>The ticked languages and how they are kept, as the request will carry them (null when nothing is ticked). "Subtitles only" keeps just the first language and no video.</summary>
+    private SubtitleRequest? BuildSubtitleRequest(List<SubtitleChoice> ticked)
+    {
+        if (ticked.Count == 0) return null;
+        bool only = SubOnlyCheck.IsChecked == true; var format = SubVtt.IsChecked == true ? SubtitleFormat.Vtt : SubtitleFormat.Srt;
+        return new SubtitleRequest(only || SubSeparate.IsChecked == true ? SubtitleMode.Separate : SubtitleMode.Embed, only ? ticked.Take(1).ToList() : ticked, format, only);
+    }
+    /// <summary>For tests: the subtitle request the dialog would send now.</summary>
+    public SubtitleRequest? CurrentSubtitleRequest => BuildSubtitleRequest(TickedSubtitles());
     private void Subtitle_Toggled(object sender, RoutedEventArgs e) { if (!syncing) RefreshSummary(); }
     private List<SubtitleChoice> TickedSubtitles() => manualItems.Where(i => i.IsTicked).Select(i => new SubtitleChoice(i.Language.Code, false)).Concat(autoItems.Where(i => i.IsTicked).Select(i => new SubtitleChoice(i.Language.Code, true))).ToList();
     /// <summary>For tests: ticks a subtitle language and refreshes the summary.</summary>
@@ -395,10 +441,15 @@ public partial class YoutubeOptionsDialog : Window
             if (action == DownloadOptionsDialog.DialogAction.Schedule) when = ScheduleInput.Require();
             var selection = picked.Selection;
             var ticked = TickedSubtitles();
-            if (ticked.Count > 0 && picked.Primary.Video) selection = selection with { Subtitles = new SubtitleRequest(SubSeparate.IsChecked == true ? SubtitleMode.Separate : SubtitleMode.Embed, ticked) };
+            var clip = ChosenClip;
+            if (ClipCheck.IsChecked == true && (clip is null || clip.Output == ClipOutput.Video && !picked.Primary.Video)) { Error.Text = Loc.T("clip.err.need_part"); ClipCheck.Focus(); return; }
+            if (clip is not null) { ticked = new(); selection = selection with { Mp3 = false, Subtitles = null, Clip = clip }; }
+            if (ticked.Count > 0 && (picked.Primary.Video || SubOnlyCheck.IsChecked == true)) selection = selection with { Subtitles = BuildSubtitleRequest(ticked) };
             var extension = YoutubeService.OutputExtension(selection, metadata);
             var folder = DownloadManager.EnsureWritableFolder(Folder.Text);
-            var name = DownloadFileNames.Sanitize(FileName.Text.Trim().Length == 0 ? metadata.Title : FileName.Text.Trim());
+            var typed = FileName.Text.Trim(); var untouched = typed.Length == 0 || typed == (seed.FileName ?? metadata.Title); // a name the person did not change gets the range added; one they typed is theirs
+            var name = DownloadFileNames.Sanitize(typed.Length == 0 ? metadata.Title : typed);
+            if (clip is not null && untouched) { var stem = Path.GetExtension(name) is { Length: > 0 } ex0 && new[] { ".mp4", ".mkv", ".webm", ".m4a", ".mp3", ".opus", ".ogg" }.Contains(ex0, StringComparer.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(name) : name; name = ClipNaming.WithRange(stem, clip); }
             if (new[] { ".mp4", ".mkv", ".webm", ".m4a", ".mp3", ".opus", ".ogg" }.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase)) name = Path.GetFileNameWithoutExtension(name);
             Request = new DownloadRequest(seed.Url, name + "." + extension, TargetDirectory: folder, Youtube: selection);
             if (expired || cancel.IsCancellationRequested) { Request = null; return; }

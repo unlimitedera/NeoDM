@@ -21,6 +21,8 @@ Streaming downloads (HLS and DASH, see `docs/STREAMS.md`) sometimes arrive as se
 
 The source archive retains the source trees, dependency archives, patches, build scripts, environment definitions and versions lock. The binary archive retains configuration, license texts and a manifest with hashes for all runtime files. NeoDM ships ffmpeg.exe, ffprobe.exe and seven private DLLs. Every runtime file has a compiled size and SHA-256 pin in `FfmpegRuntime.cs` or `ToolManager.cs`, checked through read handles held for the process lifetime. Missing or changed private DLLs cannot fall back to PATH. The source archive is retained unchanged in the helper-source release asset.
 
+Since 2.1.0 the same ffmpeg and ffprobe also cut a chosen part out of a video ("Download only a part"): they read only the wanted stretch, copy it or re-encode it (crop, scale, blur and overlay filters, the libx264 video encoder, the aac and libmp3lame sound encoders) and write an MP4, MP3, M4A or OGG file, and they make the small pictures of the filmstrip. No new file, tool or package was added for this; the licence of the build is unchanged. The preview player in that window is the Microsoft Edge WebView2 component NeoDM already uses.
+
 How NeoDM treats the download is described in `SECURITY.md` ("Helper tool download and execution"): one pinned https address on one host, size limits, SHA-256 of the archive and of the program checked against the values above (compiled into the app), and the hash checked again every time before the program is started.
 
 ### Updating the pin
@@ -128,3 +130,31 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## Caption fonts (2.1.0)
+
+The clip window draws subtitles into a video with six open-licence font families. They are shipped in `Assets/fonts/` in the app folder, with their licence texts in `Assets/font-licences/`. All are under the **SIL Open Font License 1.1** (https://openfontlicense.org). None has a Reserved Font Name. Static weights were cut once from the variable fonts with fontTools (`instancer`) and renamed to their plain family names; the glyphs are not changed.
+
+| Family | Files | Source | Copyright line in the licence |
+| --- | --- | --- | --- |
+| Noto Sans | Regular, Bold | https://github.com/notofonts/latin-greek-cyrillic | The Noto Project Authors |
+| Noto Sans Arabic | Regular, Bold | https://github.com/notofonts/arabic | The Noto Project Authors |
+| Montserrat | Regular, Bold | https://github.com/JulietaUla/Montserrat | The Montserrat Project Authors |
+| Poppins | Regular, Bold, Italic, Bold Italic | https://github.com/itfoundry/Poppins | The Poppins Project Authors |
+| Anton | Regular | https://github.com/googlefonts/AntonFont | The Anton Project Authors |
+| Roboto | Regular, Bold, Italic, Bold Italic | https://github.com/googlefonts/roboto-classic (as published in https://github.com/google/fonts/tree/main/ofl/roboto) | The Roboto Project Authors |
+
+The 15 files are about 3.3 MB together. The full text of each licence is in `src/NDM.App/Assets/font-licences/OFL-*.txt` and is installed with the app. Text is drawn by libass inside the bundled ffmpeg (already listed above); fonts installed on the PC can also be chosen and are read from the PC, not copied.
+
+## Auto-follow face model (2.1.0)
+
+"Auto-follow the main person" in the clip window looks for faces with the classic OpenCV frontal-face Haar cascade. NeoDM reads and evaluates it with its own small C# code (`src/NDM.Core/Clip/AutoFollow.cs`); no OpenCV library or other runtime is shipped. The file is embedded in `NDM.Core.dll`, is never downloaded on the user's PC, and its SHA-256 is checked before use. When no face is found, a simple movement finder (frame differences, no model) is used and the result is labelled as following movement.
+
+| | |
+|---|---|
+| File | `src/NDM.Core/Clip/Models/haarcascade_frontalface_default.xml` (Rainer Lienhart, stump-based 24x24 frontal face) |
+| Source (pinned) | https://raw.githubusercontent.com/opencv/opencv/4.10.0/data/haarcascades/haarcascade_frontalface_default.xml |
+| Size | 930127 bytes |
+| SHA-256 | `0f7d4527844eb514d4a4948e822da90fbb16a34a0bbbbc6adc6498747a5aafb0` |
+| Licence | Intel License Agreement For Open Source Computer Vision Library (3-clause BSD style). The full notice is kept at the top of the file. Copyright (C) 2000, Intel Corporation |
+| Lock entry | `tools/bundled-models.lock.json` |

@@ -2,7 +2,7 @@
 // kestrel lends the third rung for the sextant.
 /* NeoDM media sniffing logic. Pure functions, shared by the service worker (importScripts) and the tests. */
 (function (scope) {
-  const MIN_SIZE = 512 * 1024, SMALL_MIN = 32 * 1024, IMAGE_MIN_SIZE = 64 * 1024;
+  const MIN_SIZE = 512 * 1024, SMALL_MIN = 32 * 1024, FB_TRACK_MIN = 16 * 1024, IMAGE_MIN_SIZE = 64 * 1024;
   /** File-type groups the user can switch on/off (popup). Images exclude GIF, which is its own group. */
   const TYPE_IDS = ['video', 'audio', 'image', 'gif', 'archive', 'program', 'document', 'other'];
   const DEFAULT_TYPES = { video: true, audio: true, image: false, gif: false, archive: true, program: true, document: true, other: true };
@@ -157,11 +157,12 @@
     // A short clip (feeds serve many): a whole video file of 32 KB to 512 KB that is not a range-style address or a fragment name is a file too. Audio and everything ranged keep the old limit.
     const small = type.startsWith('video/') && total >= SMALL_MIN && total < MIN_SIZE && !ranged && (!partial || (!!cr && cr.start === 0 && cr.end + 1 === cr.total)) && !FRAG_NAME.test(decodeURIComponentSafe(u.pathname.split('/').pop()));
     const roundChunk = !partial && length >= 65536 && length <= 8 * 1024 * 1024 && length % 65536 === 0;
-    if (!small && (partial ? total < MIN_SIZE : roundChunk && (ranged || !!(state && state.pieces && state.pieces[url])))) {
+    const fbTrack = total >= FB_TRACK_MIN && (partial || !roundChunk) && isFacebookCdn(u.href) && !!efgInfo(u); // a 200 answer of a round size on a range-style address is still a piece // 2.1.0 (v3): a track of a Facebook video is a candidate whatever its size (the audio of a short reel is small); the length comparison tells whose it is
+    if (!small && !fbTrack && (partial ? total < MIN_SIZE : roundChunk && (ranged || !!(state && state.pieces && state.pieces[url])))) {
       out.piece = { key: url, mime: type, len: partial && cr ? cr.end - cr.start + 1 : length };
       return out;
     }
-    if (total < MIN_SIZE && !small) return out;
+    if (total < MIN_SIZE && !small && !fbTrack) return out;
     out.item = { id: url, url, rawUrl: u.href, groupKey: url, kind: type.startsWith('audio/') ? 'audio' : 'video', track: 'file', complete: true, size: total, quality: '', mime: type, source: 'net' };
     const efg = efgInfo(u);
     if (efg) Object.assign(out.item, { track: efg.track, kind: efg.kind, quality: efg.quality, complete: efg.track === 'file' });
@@ -177,6 +178,45 @@
   const validKey = k => typeof k === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(k) && !(k in Object.prototype) && k !== 'prototype';
   const num = (v, max) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= max ? n : 0; };
   /** Validated, size-capped metadata of one <video>/<audio> element reported by the page. Anything unusable is dropped. */
+  /** 2.1.0: Facebook's own hosts. The button there resolves media only from the element's own data (never a guess among loose files). */
+  const FB_HOST = /(^|\.)(facebook\.com|fb\.com|fb\.watch)$/i;
+  const isFacebookHost = value => { try { return FB_HOST.test(new URL(/^[a-z]+:/i.test(String(value)) ? String(value) : 'https://' + value).hostname); } catch { return false; } };
+  /** A post, video, reel or watch address on a Facebook host: http(s), no credentials, no fragment, at most 2048 characters. '' for anything else. */
+  const FB_PATH = /^\/(?:watch\/?|reel\/[^/]+|[^/]+\/(?:videos|posts)\/[^/]+|[^/]+\/videos|videos\/[^/]+|permalink\.php|story\.php|photo\/?|share\/[vr]\/[^/]+|groups\/[^/]+\/(?:posts|permalink)\/[^/]+|[0-9]+)\/?$/i;
+  function facebookPermalink(value) {
+    try {
+      if (typeof value !== 'string' || value.length > 2048) return '';
+      const u = new URL(value); if (!/^https?:$/.test(u.protocol) || u.username || u.password || !isFacebookHost(u.hostname)) return '';
+      const watch = u.pathname.replace(/\/+$/, '') === '/watch' && /^\d{5,}$/.test(u.searchParams.get('v') || '');
+      const story = /^\/(permalink|story)\.php$/.test(u.pathname) && (u.searchParams.get('story_fbid') || u.searchParams.get('id'));
+      if (/^fb\.watch$/i.test(u.hostname)) { if (!/^\/[A-Za-z0-9_-]{3,40}\/?$/.test(u.pathname)) return ''; u.hash = ''; return u.href; } // the short video address
+      if (!FB_PATH.test(u.pathname) || (/^\/watch\/?$/.test(u.pathname) && !watch) || (/^\/(permalink|story)\.php$/.test(u.pathname) && !story)) return '';
+      u.hash = ''; return u.href;
+    } catch { return ''; }
+  }
+  const isFacebookPermalink = value => !!facebookPermalink(value);
+  /** 2.1.0 (Reels): the id of the video, reel or watch page that an address names ('' for the feed, a plain post, or anything not a Facebook video address). Used to cross-check what a button is about to send against the page the user is on. */
+  function facebookVideoId(value) {
+    try {
+      const link = facebookPermalink(String(value || '')); if (!link) return '';
+      const u = new URL(link), p = u.pathname.replace(/\/+$/, '');
+      if (/^fb\.watch$/i.test(u.hostname)) return 'w:' + p.slice(1);
+      if (p === '/watch') return 'v:' + u.searchParams.get('v');
+      let m = /^\/reel\/([^/]+)$/.exec(p) || /^\/share\/[vr]\/([^/]+)$/.exec(p); if (m) return 'r:' + m[1];
+      m = /^\/(?:[^/]+\/)?videos\/([^/]+)$/.exec(p); if (m && /^\d{5,}$/.test(m[1])) return 'v:' + m[1];
+      return '';
+    } catch { return ''; }
+  }
+  /** 2.1.0 fix (item 40): a Facebook-family media address (the CDN of the videos or a Facebook host). Only such addresses are tested before the button sends them. */
+  const FB_CDN = /(^|\.)(fbcdn\.net|facebook\.com|fb\.com|fbsbx\.com)$/i;
+  const isFacebookCdn = value => { try { return FB_CDN.test(new URL(String(value)).hostname); } catch { return false; } };
+  /** What a one-byte test request (Range bytes=0-0) to a media link answered: 'ok' (200 or 206; total = size of the whole file, 0 when unknown), 'refused' (401, 403, 404, 410, 451) or 'unknown' (no answer, anything else). */
+  function linkVerdict(status, contentRange, contentLength) {
+    const s = Number(status);
+    if (s === 200 || s === 206) { const m = /\/(\d+)\s*$/.exec(String(contentRange || '')); return { verdict: 'ok', total: s === 206 && m ? Number(m[1]) : Math.max(0, Number(contentLength) || 0) }; }
+    if (s === 401 || s === 403 || s === 404 || s === 410 || s === 451) return { verdict: 'refused', total: 0 };
+    return { verdict: 'unknown', total: 0 };
+  }
   function cleanMeta(src) {
     const s = src && typeof src === 'object' ? src : {}, out = {};
     const title = text(s.title); if (title) out.title = title;
@@ -185,6 +225,9 @@
     if (typeof s.poster === 'string' && s.poster.length <= META_URL && isHttp(s.poster)) out.poster = s.poster;
     if (typeof s.thumb === 'string' && s.thumb.length <= THUMB_MAX && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s.thumb)) out.thumb = s.thumb;
     if (validKey(s.key)) out.key = s.key;
+    const since = Math.floor(num(s.since, 1e14)); if (since > 0) out.since = since; // 2.1.0: when the element began showing its current video
+    if (typeof s.post === 'string' && s.post.length <= META_URL && isFacebookPermalink(s.post)) out.post = s.post; // 2.1.0: the post address of the element's own post
+    if (s.solo === true) out.solo = true; // 2.1.0: no other video on the page plays at the same time
     out.playing = s.playing === true;
     out.vis = Math.round(Math.min(1, Math.max(0, Number(s.vis) || 0)) * 100) / 100;
     return out;
@@ -237,7 +280,7 @@
   function assignOwners(state, now = Date.now()) {
     const evt = state.evt || {}, els = state.els || {}; let changed = false;
     for (const item of state.items || []) {
-      if (item.owner || item.info || (item.kind !== 'video' && item.kind !== 'audio')) continue;
+      if (item.owner || item.info || item.released || (item.kind !== 'video' && item.kind !== 'audio')) continue;
       const at = item.first || item.time || now; let best = item.cand && els[item.cand.key] ? { ...item.cand } : null;
       for (const key of Object.keys(evt)) {
         const el = els[key]; if (!el) continue;
@@ -265,7 +308,7 @@
     capKeys(state.evt); capEls(state);
     return assignOwners(state, now) ? true : 'mem';
   }
-  const ELEMENT_FIELDS = ['title', 'dur', 'w', 'h', 'poster'];
+  const ELEMENT_FIELDS = ['title', 'dur', 'w', 'h', 'poster', 'since', 'post', 'solo'];
   /** Copies what the page told about an element (title, length, size in pixels, poster, frame, playing state) to a file the element owns. True when something changed. */
   function applyElement(item, el) {
     if (!el) return false;
@@ -285,6 +328,21 @@
     if (state.evt && state.evt[from]) { state.evt[to] = state.evt[to] || state.evt[from]; delete state.evt[from]; }
   }
   /**
+   * 2.1.0: a single-page app (Facebook) changed its address without a reload. What was fetched for the page that was left is not what the new page shows:
+   * from now on an item of an element that is gone, and a file nobody owns that was seen before the change, is dropped. Items of elements still on the page stay.
+   * v3: a file that only TIMING tied to an element, or that nobody owns, is kept for the matching window (its length tells whose it is); a file the element's own player was fed (hooks) or that is the element's own address goes with its element.
+   */
+  const NAV_KEEP_MS = 60000, NAV_GRACE_MS = 1500, MATCH_WINDOW_MS = 20 * 60 * 1000; // a page asks for its video right when it changes the address: the tab's address event can arrive a moment later than the request
+  function spaNavigated(state, now = Date.now()) { state.navAt = now; return pruneAfterNavigation(state, now); }
+  function pruneAfterNavigation(state, now = Date.now()) {
+    const at = state.navAt; if (!at) return false;
+    if (now - at > NAV_KEEP_MS) { delete state.navAt; return false; }
+    const els = state.els || {}, before = state.items.length;
+    state.items = state.items.filter(i => i.info || (i.owner && (i.hookOwned || i.dom) ? !!els[i.owner] && (els[i.owner].live || (els[i.owner].seen || 0) > at) : now - (i.first || i.time || 0) <= MATCH_WINDOW_MS)); // 2.1.0 (v3): a reel player loads its next videos BEFORE the address changes, so a file nobody owns is kept for the matching window (the length comparison tells whose it is)
+    for (const k of Object.keys(els)) if (!els[k].live && (els[k].seen || 0) <= at) { delete els[k]; if (state.evt) delete state.evt[k]; }
+    return state.items.length !== before;
+  }
+  /**
    * Apply one 'media-dom' report to the per-tab state. Direct sources become (or update) items with their metadata, blob: sources are kept
    * as state.blobs (MediaSource players), elements are remembered in state.els (an element that left the page keeps its items; when the same video
    * shows up in a new element the items follow it), and the metadata of an element is merged into the items it owns. Returns true when anything changed.
@@ -300,7 +358,8 @@
       if (key) {
         live.add(key);
         const sig = elSig(meta, url); let el = state.els[key];
-        if (sig && !state.items.some(i => i.owner === key)) { // a new element that owns nothing yet: is it the video of an element that left the page?
+        const weakSig = isFacebookHost(state.page) && !/^http/i.test(sig) && !meta.poster; // 2.1.0: on Facebook one title and one length say nothing (a feed reuses one player): only a poster or an own address recognises a video again
+        if (sig && !weakSig && !state.items.some(i => i.owner === key)) { // a new element that owns nothing yet: is it the video of an element that left the page?
           const old = Object.values(state.els).find(e => e.key !== key && !e.live && e.sig === sig && !live.has(e.key));
           if (old) { relink(state, old.key, key); el = { ...old, ...(el || {}), key }; delete state.els[old.key]; }
         }
@@ -319,6 +378,7 @@
     if (blobs.length && !state.mse) { state.mse = true; changed = true; }
     if ((frame === undefined || frame === 0) && JSON.stringify(blobs) !== JSON.stringify(state.blobs || [])) { state.blobs = blobs; changed = true; }
     if (assignOwners(state, now)) changed = true;
+    if (pruneAfterNavigation(state, now)) changed = true;
     capEls(state); trim(state, now);
     return changed || shape() !== before;
   }
@@ -362,6 +422,7 @@
   function upsert(state, item, now = Date.now(), segKey) {
     state.pieces = state.pieces || {}; if (state.pieces[item.groupKey]) delete state.pieces[item.groupKey];
     const before = state.items.find(i => i.id === item.id), next = { ...item, time: now, first: before && before.first || now }; if (segKey) next.segKey = segKey;
+    if (before && before.rid) next.rid = before.rid; else if (state.rid && !next.rid) next.rid = state.rid; // 2.1.0 (Reels): the video address the tab had when this file was first seen
     if (before && before.owner && !item.hookOwned) next.owner = before.owner; // an owned item is never reassigned by the timing heuristic; the hooks (data flow) may correct it
     state.items = merge(state.items, next, Infinity);
     assignOwners(state, now); trim(state, now);
@@ -406,7 +467,7 @@
     if (onYouTube(state)) list = list.filter(i => !protectedFragment(i)); // YouTube's player sends protected fragments, not files
     list = attachBlob(state, list); // first: a file that belongs to the page's own player is never "a leftover"
     // Only a fragment-like leftover is dropped: no element link at all, and under 10% of the biggest unlinked file in the same CDN folder.
-    const linked = i => !!(i.primary || i.viaBlob || i.owner || i.dom), biggest = {};
+    const linked = i => !!(i.primary || i.viaBlob || i.owner || i.dom || isFacebookCdn(i.url)), biggest = {}; // 2.1.0: a Facebook video file is never a leftover (the button compares its length with the video on screen)
     for (const i of list) if (isFile(i) && !linked(i)) biggest[familyOf(i)] = Math.max(biggest[familyOf(i)] || 0, i.size || 0);
     list = list.filter(i => linked(i) || !isFile(i) || !(biggest[familyOf(i)] >= MIN_SIZE && (i.size || 0) < biggest[familyOf(i)] * 0.1));
     const seen = i => !!((i.dom || i.owner) && i.vis > 0);
@@ -602,6 +663,15 @@
     const ext = extensionFor(item);
     return Array.from(stem).slice(0, 255 - ext.length - suffix.length - quality.length).join('') + quality + suffix + ext;
   }
+  /** 2.1.0 (item 42): the optional `audio` field of ONE capture request that carries a video-only file and its sound (hosts that answer the ping with pair: true).
+   *  `url` is the sound address that passed the one-byte link test; type and size are hints; `name` is the base of the joined file's name. '' fields are left out. */
+  function pairAudioField(partner, url, title) {
+    if (!partner || !isHttp(url)) return null;
+    const mime = mimeFor(partner), size = Number(partner.size), name = safeName(title || '');
+    return { url, ...(mime ? { mime } : {}), ...(Number.isFinite(size) && size > 0 ? { size: Math.floor(size) } : {}), ...(name ? { name: Array.from(name).slice(0, 120).join('') } : {}) };
+  }
+  /** The name of the joined file of a pair: the title with the video's quality, no 'video only' words, ending in .mp4. */
+  function pairName(item, title) { const n = suggestedName({ ...item, track: 'video' }, title); return n ? n.replace(/\.[A-Za-z0-9]{2,5}$/, '') + '.mp4' : ''; }
   const MIME_BY_EXT = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.mov': 'video/quicktime', '.ogv': 'video/ogg', '.flv': 'video/x-flv', '.3gp': 'video/3gpp', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.weba': 'audio/webm', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.flac': 'audio/flac', '.opus': 'audio/opus' };
   /** Content type hint (type/subtype) sent as `mime` so the app can pick the extension even when the address has none; '' when unknown. */
   function mimeFor(item) {
@@ -657,6 +727,7 @@
           const audio = /^audio/i.test(mime) || (!attr('height') && /audio|codecs="mp4a|opus|ec-3|ac-3/i.test(tag + (set ? set[0] : '')));
           if (out.variants.length < 40) out.variants.push({ h: Number(attr('height')) || 0, w: Number(attr('width')) || 0, bw: Number(attr('bandwidth')) || 0, audio });
         }
+        for (const b of src.matchAll(/<BaseURL>\s*([^<\s]+)\s*<\/BaseURL>/gi)) { if (out.segs.length >= SEGS_MAX) break; const raw = b[1].replace(/&amp;/g, '&'), abs = absUrl(raw, url); if (abs) out.segs.push(abs); } // 2.1.0 (v5): the files a DASH manifest names, so bytes a player was fed can be tied to their manifest
         if (/<ContentProtection\b/i.test(src) || /(edef8ba9-79d6-4ace|9a04f079-861f|widevine|playready|fairplay)/i.test(src)) out.drm = true;
         return out;
       }
@@ -688,7 +759,7 @@
     const s = src && typeof src === 'object' ? src : {};
     const role = s.role === 'hls' || s.role === 'dash' || s.role === 'pieces' || s.role === 'file' ? s.role : '';
     if (!role || !isHttp(s.url) || String(s.url).length > META_URL) return null;
-    const out = { role, url: String(s.url), kind: s.kind === 'audio' ? 'audio' : 'video', track: s.track === 'audio-only' || s.track === 'video-only' ? s.track : 'file', size: Math.round(num(s.size, 1e13)), mime: typeof s.mime === 'string' && /^(video|audio)\/[A-Za-z0-9.+-]{1,40}$/.test(s.mime) ? s.mime : '', quality: typeof s.quality === 'string' && /^\d{3,4}p$/.test(s.quality) ? s.quality : '', dur: num(s.dur, 1e7), live: s.live === true, drm: s.drm === true, variants: Math.round(num(s.variants, 100)), pieces: Math.round(num(s.pieces, 1e6)) };
+    const out = { role, url: String(s.url), kind: s.kind === 'audio' ? 'audio' : 'video', track: s.track === 'audio-only' || s.track === 'video-only' ? s.track : 'file', size: Math.round(num(s.size, 1e13)), mime: typeof s.mime === 'string' && /^(video|audio)\/[A-Za-z0-9.+-]{1,40}$/.test(s.mime) ? s.mime : '', quality: typeof s.quality === 'string' && /^\d{3,4}p$/.test(s.quality) ? s.quality : '', dur: num(s.dur, 1e7), live: s.live === true, drm: s.drm === true, sound: s.sound !== false, variants: Math.round(num(s.variants, 100)), pieces: Math.round(num(s.pieces, 1e6)) };
     if (typeof s.rawUrl === 'string' && s.rawUrl.length <= META_URL && isHttp(s.rawUrl)) out.rawUrl = s.rawUrl;
     return out;
   }
@@ -700,7 +771,7 @@
     const key = c.role === 'pieces' ? 'pieces:' + owner : canonicalUrl(u.href);
     const base = { id: key, url: c.role === 'pieces' ? u.href : key, rawUrl: c.rawUrl || u.href, groupKey: key, owner, hookOwned: true, source: 'hook', time: now, ...(Number.isInteger(frame) ? { frame } : {}), ...(frameUrl && isHttp(frameUrl) ? { frameUrl } : {}) };
     if (c.role === 'file') return { ...base, kind: c.kind, track: c.track, complete: c.track === 'file', size: c.size, quality: c.quality, mime: c.mime };
-    return { ...base, kind: 'video', track: 'stream', stream: c.role, complete: false, size: 0, quality: c.quality, mime: '', dur: c.dur || undefined, live: c.live || undefined, drm: c.drm || undefined, variants: c.variants || undefined, pieces: c.pieces || undefined };
+    return { ...base, kind: 'video', track: 'stream', stream: c.role, complete: false, size: 0, quality: c.quality, mime: '', dur: c.dur || undefined, ...(c.sound === false ? { audio: false } : {}), live: c.live || undefined, drm: c.drm || undefined, variants: c.variants || undefined, pieces: c.pieces || undefined };
   }
   /** Apply the hook sources of one frame: { key, list: [source] }[]. True when the list changed. */
   function hooksReport(state, entries, now = Date.now(), frame, frameUrl) {
@@ -708,10 +779,15 @@
     for (const e of (Array.isArray(entries) ? entries : []).slice(0, 40)) {
       if (!e || !validKey(e.key)) continue;
       if (e.drm === true && state.els && state.els[e.key]) { if (!state.els[e.key].drm) { state.els[e.key].drm = true; changed = true; } }
+      const fresh = [];
       for (const src of (Array.isArray(e.list) ? e.list : []).slice(0, 12)) {
         const item = hookItem(src, e.key, frame, frameUrl, now); if (!item) continue;
+        fresh.push(item.id);
         if (upsert(state, item, now)) changed = true;
+        const held = state.items.find(x => x.id === item.id); if (held && held.released) { delete held.released; changed = true; }
       }
+      // 2.1.0 (Reels, Facebook only): the element's report is the whole list of what its player holds now. A file it was fed before and no longer holds (the player emptied its buffers for another reel) stops belonging to it.
+      if (isFacebookHost(state.page)) for (const old of state.items || []) if (old.hookOwned && old.owner === e.key && !fresh.includes(old.id) && (frame === undefined || old.frame === undefined || old.frame === frame)) { delete old.owner; delete old.hookOwned; old.released = true; changed = true; }
     }
     return changed;
   }
@@ -719,11 +795,83 @@
    * What the button of one video should do. info = { key, playing, drm, url (current http source or ''), blob, yt (YouTube host), age (ms since playback began) }, items = the tab's listed items.
    * Returns { state: 'ready'|'choose'|'checking'|'unsupported', options: [{ type: 'file'|'pair', main, audio?, guess? }], streams: [item], reason: ''|'drm'|'stream'|'youtube'|'none' }.
    */
+
+  /* ---- 2.1.0 (v3): which file belongs to the video on screen, by LENGTH. No hook, no timing guess: the page's media files of the recent window are probed for their length
+     (a detached element reads the metadata, content.js) and compared with the length of the video element. ---- */
+  const DUR_TOL = 0.35, PROBE_MAX = 12, SAME_VIDEO_MS = 2000, AUDIO_NEAR_MS = 4000, PROBE_WAIT_MS = 6000;
+  /** The files worth probing for one page: video and audio tracks and whole files of the last window, proven ones first, then the newest; at most PROBE_MAX. */
+  function probeCandidates(items, key, now = Date.now()) {
+    const ok = (items || []).filter(i => i && !i.info && (i.kind === 'video' || i.kind === 'audio') && i.track !== 'stream' && /^https?:/i.test(String(i.url || '')) && now - (i.first || i.time || 0) <= MATCH_WINDOW_MS);
+    const proven = i => !!(key && i.owner === key && i.hookOwned);
+    return ok.sort((a, b) => (proven(b) - proven(a)) || ((b.first || b.time || 0) - (a.first || a.time || 0))).slice(0, PROBE_MAX);
+  }
+  /**
+   * info = { dur (length of the video element, seconds), key, url (its own address) }.
+   * probes = { [item id]: { state: 'pending'|'ok'|'fail', dur, t } }.
+   * Returns { state: 'pending'|'match'|'ambiguous'|'none', video, audio, noAudio, cands: [{ id, kind, track, quality, first, probe, dur, chosen, proven }], why }.
+   * A file matches when its probed length is within DUR_TOL of the element's. Several qualities of ONE video (different quality, requested within SAME_VIDEO_MS) count as one video; another
+   * video of the same length is a second one: it is told apart by proof only (the bytes this element was fed, its own address); without proof the answer is 'ambiguous' (the post address is used).
+   * The request time is NOT used: a reel player loads the next videos before they play, so the closest request to the start of playback is often a neighbour's (measured on the fixture).
+   */
+  function matchByDuration(info, items, probes, now = Date.now()) {
+    const i0 = info || {}, dur = Number(i0.dur), key = i0.key || '', direct = i0.url ? canonicalUrl(i0.url) : '', pr = probes || {};
+    const out = { state: 'none', video: null, audio: null, noAudio: false, cands: [], why: '' };
+    if (!(dur > 0) || !Number.isFinite(dur)) { out.state = 'none'; out.why = 'the video has no length yet'; return out; }
+    const list = probeCandidates(items, key, now); let pending = 0, okCount = 0;
+    const rows = list.map(i => {
+      const p = pr[i.id], proven = !!((key && i.owner === key && i.hookOwned) || (direct && i.id === direct));
+      const waiting = !p || (p.state === 'pending' && now - (p.t || now) < PROBE_WAIT_MS);
+      const probed = p && p.state === 'ok', match = !!probed && Math.abs(p.dur - dur) <= DUR_TOL;
+      if (waiting) pending++; if (probed) okCount++;
+      return { item: i, proven, waiting, probed: !!probed, match, eligible: match || (proven && !probed && !waiting), first: i.first || i.time || 0 };
+    });
+    out.cands = rows.map(r => ({ id: r.item.id, kind: r.item.kind, track: r.item.track, quality: r.item.quality || '', first: r.first, probe: !pr[r.item.id] ? 'none' : pr[r.item.id].state, dur: pr[r.item.id] && pr[r.item.id].state === 'ok' ? pr[r.item.id].dur : null, proven: r.proven, chosen: false }));
+    const mark = list => { for (const x of list) { const c = out.cands.find(c => c.id === x.id); if (c) c.chosen = true; } };
+    if (!rows.length) { out.why = 'no media file of this page is known yet'; return out; }
+    if (pending) { out.state = 'pending'; out.why = pending + ' file(s) still being measured'; return out; }
+    const elig = rows.filter(r => r.eligible), vids = elig.filter(r => r.item.track !== 'audio-only' && r.item.kind !== 'audio').sort((a, b) => a.first - b.first), auds = elig.filter(r => r.item.track === 'audio-only' || r.item.kind === 'audio');
+    if (!vids.length) { out.why = okCount ? 'no file has the length ' + dur.toFixed(2) + ' s' : 'no file could be measured'; if (!okCount) out.unmeasured = true; return out; }
+    const groups = [];
+    for (const v of vids) { const g = groups.find(g => v.first - g.start <= SAME_VIDEO_MS && v.item.quality && !g.rows.some(x => x.item.quality === v.item.quality)); if (g) g.rows.push(v); else groups.push({ start: v.first, rows: [v] }); }
+    let pool = groups; const proofG = groups.filter(g => g.rows.some(r => r.proven)); if (proofG.length) pool = proofG;
+    let pick = null;
+    if (pool.length === 1) pick = pool[0];
+    else { out.state = 'ambiguous'; out.why = pool.length + ' different videos have this length and nothing proves which one is this video (the request time is no proof: a reel player loads the next videos before they play)'; return out; }
+    const video = bestVideo(pick.rows.map(r => r.item)); out.video = video;
+    const near = auds.filter(a => Math.abs(a.first - pick.start) <= AUDIO_NEAR_MS).sort((a, b) => Math.abs(a.first - pick.start) - Math.abs(b.first - pick.start));
+    if (video && video.track === 'video-only') { const a = near.length ? bestAudio(near.filter(x => Math.abs(x.first - near[0].first) <= SAME_VIDEO_MS).map(x => x.item)) : null; if (a) out.audio = a; else out.noAudio = true; }
+    out.state = 'match'; if (!out.why) out.why = pool.length === 1 && groups.length === 1 ? 'one video has this length' : 'one video has this length after proof was taken into account';
+    mark([video, ...(out.audio ? [out.audio] : [])]);
+    return out;
+  }
   const CHECK_MS = 2040;
   function resolveElement(info, items) {
     const i0 = info || {}, media = (items || []).filter(i => i && !i.info && (i.kind === 'video' || i.kind === 'audio'));
-    const direct = i0.url ? canonicalUrl(i0.url) : '';
+    const direct = i0.url ? canonicalUrl(i0.url) : '', fb = i0.fb === true;
     let mine = media.filter(i => (i0.key && i.owner === i0.key) || (direct && i.id === direct && !i.owner));
+    let match = null; const lengthKnown = fb && i0.probes && Number(i0.dur) > 0 && Number.isFinite(Number(i0.dur));
+    if (fb && !i0.drm) { // 2.1.0 (v5): a saveable manifest of THIS element (bytes it was fed named the manifest, or the manifest's length equals the element's and only it does) is sent as one stream: the app reads it and joins video and sound into one file
+      const dur = Number(i0.dur), st = bestStream(media.filter(i => i.track === 'stream' && isSaveableStream(i) && i0.key && i.owner === i0.key && i.hookOwned && i.audio !== false && (!(i.dur > 0) || !(dur > 0) || Math.abs(i.dur - dur) <= DUR_TOL)));
+      if (st) return { state: 'ready', options: [{ type: 'stream', main: st }], streams: [st], blocked: [], reason: '', route: 'stream' };
+    }
+    if (lengthKnown && !i0.drm) {
+      match = matchByDuration(i0, media, i0.probes, Number(i0.now) || Date.now());
+      const mismatch = new Set((match.cands || []).filter(c => c.probe === 'ok' && !c.chosen && c.dur != null && Math.abs(c.dur - Number(i0.dur)) > DUR_TOL).map(c => c.id));
+      if (match.state === 'pending') return { state: 'checking', options: [], streams: [], blocked: [], reason: 'measuring', match };
+      if (match.state === 'match' && match.video) {
+        if (match.noAudio && (i0.age == null ? 0 : i0.age) < CHECK_MS) return { state: 'checking', options: [], streams: [], blocked: [], reason: 'audio', match };
+        const options = [{ type: match.audio ? 'pair' : 'file', main: match.video, ...(match.audio ? { audio: match.audio } : {}) }];
+        return { state: 'ready', options, streams: [], blocked: [], reason: '', match, route: options[0].type };
+      }
+      if (match.state === 'ambiguous') mine = []; // two videos of the same length: no file is guessed
+      else mine = mine.filter(i => !mismatch.has(i.id)); // a file whose measured length is not this video's is not this video's
+    }
+    if (fb) { // 2.1.0, Facebook: only what this element's own data proves. Bytes the element's player was fed (hooks) or its own address are safe; a file matched by timing only counts when no other video plays and it began after this video was put in the element.
+      const since = Number(i0.since) || 0, rid = String(i0.rid || '');
+      // Proof: bytes the element's own player was fed (hooks), or its own address. Timing alone only counts when no other video element holds a source (solo), the file began after this video was put in the element, and it was first seen under this page's own video address.
+      if (Number(i0.dur) > 0) mine = mine.filter(i => i.track !== 'stream' || ((!(i.dur > 0) || Math.abs(i.dur - Number(i0.dur)) <= DUR_TOL) && i.audio !== false)); // a manifest of another length, or without a sound track, is not this video's
+      mine = mine.filter(i => i.hookOwned || (direct && i.id === direct) || (i0.solo === true && !i.released && (!since || (i.first || i.time || 0) >= since - OWN_BEFORE) && (!rid || !i.rid || i.rid === rid)));
+    }
     const streams = mine.filter(i => i.track === 'stream');
     if (i0.drm) return { state: 'unsupported', options: [], streams, blocked: streams, reason: 'drm' };
     const files = mine.filter(i => i.track !== 'stream' && (i.kind === 'video' || i.kind === 'audio'));
@@ -736,7 +884,7 @@
     const saveable = streams.filter(isSaveableStream).sort((a, b) => ((b.variants || 0) > 0) - ((a.variants || 0) > 0) || ((b.time || 0) - (a.time || 0)));
     for (const s of saveable) options.push({ type: 'stream', main: s }); // 1.6.0: a playlist or manifest the app reads itself
     const blocked = streams.filter(s => !isSaveableStream(s));
-    if (!options.length && !mine.length && i0.blob) { // a player without a file of its own while the tab holds unclaimed files: the user chooses
+    if (!options.length && !mine.length && i0.blob && !fb) { // a player without a file of its own while the tab holds unclaimed files: the user chooses
       for (const f of media.filter(i => !i.owner && !i.dom && i.track === 'file' && i.complete !== false).sort((a, b) => (b.size || 0) - (a.size || 0)).slice(0, 6)) options.push({ type: 'file', main: f, guess: true });
     }
     if (options.length === 1 && !options[0].guess && !blocked.length) return { state: 'ready', options, streams, blocked, reason: '' };
@@ -744,7 +892,8 @@
     if (blocked.length) return { state: 'unsupported', options, streams, blocked, reason: streamBlock(blocked.find(s => streamBlock(s) === 'drm') || blocked.find(s => streamBlock(s) === 'live') || blocked[0]) === 'pieces' ? 'stream' : streamBlock(blocked.find(s => streamBlock(s) === 'drm') || blocked.find(s => streamBlock(s) === 'live') || blocked[0]) };
     if (i0.yt) return { state: 'unsupported', options, streams, blocked, reason: 'youtube' };
     if ((i0.age == null ? 0 : i0.age) < CHECK_MS) return { state: 'checking', options, streams, blocked, reason: '' };
-    return { state: 'unsupported', options, streams, blocked, reason: 'none' };
+    if (fb) return { state: 'unsupported', options, streams, blocked, reason: 'fbnone', match }; // 2.1.0 (v5): nothing of this video can be named safely: nothing is sent (never a post address, never a guess)
+    return { state: 'unsupported', options, streams, blocked, reason: 'none', match };
   }
   /* ---- the on-video button: top corner of the visible part of the video; pure so it can be tested ---- */
   const BTN_MIN_W = 160, BTN_MIN_H = 90, BTN_MIN_VISIBLE = 0.25, BTN_INSET = 8;
@@ -776,7 +925,7 @@
     return { videos: els.length, streams, frames: frames.size, downloadable, reasons: [...new Set(reasons)] };
   }
 
-  scope.NeoSniff = { HIDDEN_HOSTS_MAX, addHiddenHost, TYPE_IDS, DEFAULT_TYPES, typeOfFile, typeOfItem, withDefaults, hostOf, isPaused, MIN_SIZE, IMAGE_MIN_SIZE, classify, inspect, ingest, upsert, resetTracking, listItems, withInfo, isMediaResponse, canonicalUrl, groupKey, segmentedRow, MAX_KEYS, fromDom, merge, safeName, suggestedName, mimeFor, extensionFor, isHttp, cleanMeta, domReport, isYouTubeHost, isYouTubeVideoPage, fmtSize, fmtSizeShort, siteOf, fmtDuration, nameTitle, titleOf, describeItem, pickTarget, bestVideo, bestAudio, barPlacement, isPageLink, noteEvents, assignOwners, trim, elSig, efgInfo, isProtected, validKey, refererFor, ITEMS_MAX, OWN_AFTER, OWN_BEFORE, SETTLE_SLACK, thumbnail, stopPreview, previewActive, THUMB_MAX, parseManifest, isManifestUrl, isManifestType, streamKindOf, bestHeight, cleanHookSource, hookItem, hooksReport, resolveElement, streamBlock, isSaveableStream, bestStream, suggestedStreamName, streamAddress, STREAM_REASON_KEY, buttonPlacement, cleanHiddenHosts, isHiddenHost, summarize, CHECK_MS, BTN_MIN_W, BTN_MIN_H, MANIFEST_MAX, absUrl };
+  scope.NeoSniff = { DUR_TOL, HIDDEN_HOSTS_MAX, addHiddenHost, TYPE_IDS, DEFAULT_TYPES, typeOfFile, typeOfItem, withDefaults, hostOf, isPaused, MIN_SIZE, IMAGE_MIN_SIZE, classify, inspect, ingest, upsert, resetTracking, listItems, withInfo, isMediaResponse, canonicalUrl, groupKey, segmentedRow, MAX_KEYS, fromDom, merge, safeName, suggestedName, pairAudioField, pairName, mimeFor, extensionFor, isHttp, cleanMeta, domReport, isYouTubeHost, isYouTubeVideoPage, fmtSize, fmtSizeShort, siteOf, fmtDuration, nameTitle, titleOf, describeItem, pickTarget, bestVideo, bestAudio, barPlacement, isPageLink, noteEvents, assignOwners, trim, elSig, efgInfo, isProtected, validKey, refererFor, ITEMS_MAX, OWN_AFTER, OWN_BEFORE, SETTLE_SLACK, thumbnail, stopPreview, previewActive, THUMB_MAX, parseManifest, isManifestUrl, isManifestType, streamKindOf, bestHeight, cleanHookSource, hookItem, hooksReport, resolveElement, streamBlock, isSaveableStream, bestStream, suggestedStreamName, streamAddress, STREAM_REASON_KEY, buttonPlacement, cleanHiddenHosts, isHiddenHost, summarize, isFacebookHost, facebookPermalink, isFacebookCdn, linkVerdict, spaNavigated, pruneAfterNavigation, facebookVideoId, matchByDuration, probeCandidates, DUR_TOL, PROBE_MAX, CHECK_MS, BTN_MIN_W, BTN_MIN_H, MANIFEST_MAX, absUrl };
   scope.NeoSniff.youtubePage = value => {
     if (typeof value !== 'string' || value.length > 4096 || /[\s%\x00-\x1f\x7f\\]/.test(value)) return '';
     const m = /^(https?):\/\/(youtube\.com|www\.youtube\.com|m\.youtube\.com|music\.youtube\.com|youtu\.be)(\/[^?#]*)?(\?[^#]*)?(#[^\r\n]*)?$/i.exec(value);
@@ -799,6 +948,50 @@
   };
   /** A video page or a playlist page: what the YouTube handoff accepts. */
   scope.NeoSniff.youtubeLink = value => scope.NeoSniff.youtubePage(value) || scope.NeoSniff.youtubePlaylist(value);
+  /* ---- 2.1.0, item 36: quick subtitle choice on YouTube videos. Pure helpers; the app builds the list, the extension only shows it and picks the language to start with. ---- */
+  const SUBS_CODE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,23}$/;
+  const subsPrimary = code => String(code).split(/[-_]/)[0].toLowerCase();
+  /** The tracks of an answer from the app: at most 400, each with a plain language code and a clean name; anything else is dropped. */
+  scope.NeoSniff.subtitleTracks = raw => {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    for (const t of raw.slice(0, 400)) {
+      if (!t || typeof t !== 'object' || typeof t.code !== 'string' || !SUBS_CODE.test(t.code) || t.code.toLowerCase() === 'live_chat') continue;
+      const name = (typeof t.name === 'string' ? t.name : '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80) || t.code;
+      out.push({ code: t.code, name, auto: t.auto === true, orig: t.orig === true });
+    }
+    return out;
+  };
+  const subsFind = (tracks, test) => { for (let i = 0; i < tracks.length; i++) if (test(tracks[i])) return i; return -1; };
+  /** The track to start with: the one picked last time ("en" or "en|auto"), then the browser language (written tracks first), then English, then the first. -1 for an empty list. */
+  scope.NeoSniff.defaultSubtitleIndex = (tracks, last, browserLanguage) => {
+    if (!Array.isArray(tracks) || !tracks.length) return -1;
+    if (typeof last === 'string' && last) {
+      const parts = last.split('|'), auto = parts[1] === 'auto';
+      const hit = subsFind(tracks, t => t.code.toLowerCase() === parts[0].toLowerCase() && !!t.auto === auto); if (hit >= 0) return hit;
+    }
+    const byLanguage = tag => {
+      const primary = subsPrimary(tag);
+      for (const wantAuto of [false, true]) {
+        const exact = subsFind(tracks, t => !!t.auto === wantAuto && t.code.toLowerCase() === String(tag).toLowerCase()); if (exact >= 0) return exact;
+        const plain = subsFind(tracks, t => !!t.auto === wantAuto && !t.orig && subsPrimary(t.code) === primary); if (plain >= 0) return plain;
+        const any = subsFind(tracks, t => !!t.auto === wantAuto && subsPrimary(t.code) === primary); if (any >= 0) return any;
+      }
+      return -1;
+    };
+    if (typeof browserLanguage === 'string' && SUBS_CODE.test(browserLanguage.trim())) { const b = byLanguage(browserLanguage.trim()); if (b >= 0) return b; }
+    const en = byLanguage('en'); return en >= 0 ? en : 0;
+  };
+  /** The choice that goes with the page-link handoff: { mode: 'with'|'only', lang, auto, fmt: 'srt'|'vtt' }, or null when any part is not valid (the handoff then goes without it). */
+  scope.NeoSniff.subtitleChoice = raw => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const keys = Object.keys(raw); if (keys.some(k => !['mode', 'lang', 'auto', 'fmt'].includes(k))) return null;
+    if (!['with', 'only'].includes(raw.mode) || typeof raw.lang !== 'string' || !SUBS_CODE.test(raw.lang) || !['srt', 'vtt'].includes(raw.fmt)) return null;
+    if (raw.auto !== undefined && typeof raw.auto !== 'boolean') return null;
+    return { mode: raw.mode, lang: raw.lang, auto: raw.auto === true, fmt: raw.fmt };
+  };
+  /** The last pick as it is kept in storage: "en" or "en|auto"; '' when not valid. */
+  scope.NeoSniff.subtitleRemember = track => track && typeof track.code === 'string' && SUBS_CODE.test(track.code) ? track.code + (track.auto ? '|auto' : '') : '';
   /* ---- 2.0.0: refresh link. Pure helpers for finding the fresh address of an expired download on the page it came from. ---- */
   const REFRESH_URL_MAX = 8192, REFRESH_LOGIN = /(^|[\/._-])(log-?in|sign-?in|signin|sso|auth|authorize|users\/sign_in|account\/login)([\/._-]|$)/i;
   const refreshParts = value => {

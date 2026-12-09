@@ -67,7 +67,7 @@ internal static class V2000S4Tests
             Check(manager.Jobs.Count == 1 && done.Id == id, "No second job was made");
             var firstNew = server.Queries.Skip(started).Where(q => q.Query.Contains("sig=new") && q.Range is not null && q.Range != "bytes=0-0")
                 .Select(q => long.Parse(q.Range!["bytes=".Length..q.Range!.IndexOf('-')])).OrderBy(x => x).FirstOrDefault(-1);
-            Check(firstNew >= before, $"The fresh link continued from the saved bytes (first range starts at {firstNew}, {before} were saved)");
+            Check(firstNew >= before - DownloadManager.OverlapBytes, $"The fresh link continued from the saved bytes (first range starts at {firstNew}, {before} were saved)");
         }
         finally { manager.Dispose(); }
     }

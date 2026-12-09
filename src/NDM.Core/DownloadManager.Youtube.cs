@@ -40,12 +40,13 @@ public sealed partial class DownloadManager
             var target = Path.GetDirectoryName(w.Job.FilePath) ?? downloads;
             Directory.CreateDirectory(target);
             var stem = w.Request.AutoName && !string.IsNullOrWhiteSpace(videoTitle) ? DownloadFileNames.Sanitize(videoTitle) : StreamNaming.Stem(w.Job.FileName);
-            var name = stem + Path.GetExtension(source);
+            if (selection.Clip is { } clip && w.Request.AutoName) stem = ClipNaming.WithRange(stem, clip);
+            var name = stem + (selection.Subtitles is { Only: true } only ? "." + new string(only.Choices[0].Code.Where(char.IsLetterOrDigit).ToArray()) : "") + Path.GetExtension(source);
             var result = PlaceUniqueLocked(w, source, name, target);
             var companions = new List<string>();
             foreach (var sub in extras.Separate)
             {
-                try { var dest = PlaceUniqueLocked(w, sub.Path, SubtitleRules.SeparateName(Path.GetFileName(result), sub.Language), target); companions.Add(dest); }
+                try { var dest = PlaceUniqueLocked(w, sub.Path, SubtitleRules.SeparateName(Path.GetFileName(result), sub.Language, selection.Subtitles?.Format ?? SubtitleFormat.Srt), target); companions.Add(dest); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { extras.Warn("youtube.subtitles_failed"); }
             }
             w.Job.AdditionalFiles = companions.ToArray(); w.Job.StreamNote = extras.Warning;

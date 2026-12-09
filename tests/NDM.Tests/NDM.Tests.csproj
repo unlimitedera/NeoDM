@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/NDM.Core/NDM.Core.csproj" />
+    <Compile Include="../../src/NDM.App/PrivateNetwork.cs" Link="PrivateNetwork.cs" />
   </ItemGroup>
 </Project>

@@ -473,6 +473,12 @@
   "vb_cant_save": {
     "message": "この動画は保存できません"
   },
+  "vb_debug_copied": {
+    "message": "デバッグ情報をコピーしました"
+  },
+  "vb_debug_failed": {
+    "message": "デバッグ情報をコピーできませんでした"
+  },
   "vb_choose": {
     "message": "ダウンロード ($COUNT$)",
     "placeholders": {
@@ -485,16 +491,16 @@
     "message": "映像 + 音声"
   },
   "vb_pair_short": {
-    "message": "2ファイル"
+    "message": "ダウンロード2件"
   },
   "vb_pair_note": {
-    "message": "2つのファイル（映像のみ、音声のみ）として保存されます。結合は今後のバージョンで対応します。"
+    "message": "2件のダウンロードが続けて行われます。先に音声なしの動画、次に音声です。NeoDMはまだ結合しません。"
   },
   "vb_guess": {
     "message": "この動画の可能性があります"
   },
   "vb_sent_pair": {
-    "message": "映像と音声を2ファイルで送信しました"
+    "message": "動画を送信しました。音声が続きます（2件のダウンロード）"
   },
   "vb_stream_disabled": {
     "message": "NeoDM はこのストリームを保存できません"
@@ -627,5 +633,62 @@
   },
   "subs_hint_dismiss": {
     "message": "このメモを隠す"
+  },
+  "ytsub_options": {
+    "message": "字幕オプション"
+  },
+  "ytsub_tab_whole": {
+    "message": "動画全体"
+  },
+  "ytsub_tab_with": {
+    "message": "字幕付き"
+  },
+  "ytsub_tab_only": {
+    "message": "字幕のみ"
+  },
+  "ytsub_whole_note": {
+    "message": "NeoDMで動画が開き、画質はそこで選びます。"
+  },
+  "ytsub_language": {
+    "message": "言語"
+  },
+  "ytsub_format": {
+    "message": "ファイル形式"
+  },
+  "ytsub_loading": {
+    "message": "言語を取得しています..."
+  },
+  "ytsub_none": {
+    "message": "この動画には字幕がありません。"
+  },
+  "ytsub_unavailable": {
+    "message": "送信後にNeoDMで言語を選んでください"
+  },
+  "ytsub_auto": {
+    "message": "自動"
+  },
+  "ytsub_with_note": {
+    "message": "字幕が動画に追加されます。"
+  },
+  "ytsub_only_note": {
+    "message": "字幕ファイルだけを保存します。"
+  },
+  "vb_fb_unfound": {
+    "message": "この動画はまだ見つかっていません。数秒間再生してから、もう一度押してください。"
+  },
+  "vb_fb_unfound_debug": {
+    "message": "この動画はまだ見つかっていません。数秒間再生してから、もう一度押してください。Shiftキーを押しながらクリックすると、デバッグ情報をコピーできます。"
+  },
+  "vb_fb_retry": {
+    "message": "再試行"
+  },
+  "vb_pair_short_one": {
+    "message": "音声付きの 1 ファイル"
+  },
+  "vb_pair_note_one": {
+    "message": "1 回のダウンロード：NeoDM が映像と音声を取得し、1 つのファイルにまとめます。"
+  },
+  "vb_sent_pair_one": {
+    "message": "送信しました：音声付きの動画、1 ファイル"
   }
 }

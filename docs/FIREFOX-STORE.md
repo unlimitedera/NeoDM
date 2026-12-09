@@ -6,7 +6,7 @@ How to put the Firefox build on Mozilla's store. It is free and needs a free Moz
 
 - Upload `NeoDM-extension-firefox.zip` (made by `node tools/build-firefox.cjs`, also by `build.ps1`; it is in `dist\` and on the release page). It holds readable source only (no bundler, no minifier), so Mozilla's reviewers read exactly what runs.
 - The add-on id is `neodm@unlimitedera`. It is inside the manifest and never changes; a signed update must keep it.
-- The version is the NeoDM version (2.0.0 now). Mozilla refuses a version number it has seen before, so every NeoDM release needs a fresh zip.
+- The version is the NeoDM version (2.1.0 now). Mozilla refuses a version number it has seen before, so every NeoDM release needs a fresh zip.
 - Minimum Firefox: 140. Data collection: "none" is declared in the manifest.
 
 ## Submit it (first time)
@@ -28,7 +28,7 @@ For every later NeoDM version: **Upload New Version** on the add-on's page, uplo
 
 After Mozilla signs a version (listed or unlisted), download the signed file from the version's page and run:
 
-    node tools/build-firefox.cjs --signed path\to\neodm-2.0.0.xpi
+    node tools/build-firefox.cjs --signed path\to\neodm-2.1.0.xpi
 
 The script checks that the file has the id `neodm@unlimitedera`, the same version as NeoDM and Mozilla's signature files, then copies it to `dist\NeoDM-extension-firefox.xpi`. Attach that file to the release next to the zip.
 

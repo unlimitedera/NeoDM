@@ -53,6 +53,7 @@ public static class YoutubeCapture
             var seed = new DownloadRequest(NDM.Protocol.YoutubePageLink.Canonical(request.Url));
             dialog = dialogFactory?.Invoke(seed) ?? new YoutubeOptionsDialog(seed, settings.DownloadDirectory, manager.Youtube, manager.Tools, settings: settings, thumbnails: ThumbnailLoader.VideoWindowFactory(() => settings.ProxyFor(ProxyPurpose.App)));
             dialog.Modeless = true; dialog.Owner = null; dialog.ShowInTaskbar = true; dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            dialog.PreselectSubtitles(request.Subs); // 2.1.0: the language, file format and "subtitles only" picked in the browser ribbon, when it sent them
             var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             dialog.Closed += (_, _) => closed.TrySetResult(dialog.Accepted);
             windows.Add(dialog, TrayWindowKind.Options, () => "YouTube");

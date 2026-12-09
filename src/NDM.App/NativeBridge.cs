@@ -22,7 +22,7 @@ public sealed class NativeBridge : IDisposable
     /// <summary>Longest download address taken from the browser extension (redirect targets with tokens are a few hundred characters).</summary>
     public const int MaximumUrlLength = 8192;
     
-    public record BrowserDownloadRequest(string Url, string? FileName, string? Referer, string? Cookie, Action<BrowserDownloadResponse> Respond, string? Mime = null, CancellationToken Gone = default, string? ExtVersion = null, bool NoProbe = false, long? Size = null, string? ExtId = null, string? UserAgent = null, string? Accept = null, string? AcceptLanguage = null, string? Stream = null, bool Youtube = false, string? Browser = null, bool Playlist = false, bool FromNeoBrowser = false, IReadOnlyList<CapturedSubtitle>? Subtitles = null, string? PageUrl = null);
+    public record BrowserDownloadRequest(string Url, string? FileName, string? Referer, string? Cookie, Action<BrowserDownloadResponse> Respond, string? Mime = null, CancellationToken Gone = default, string? ExtVersion = null, bool NoProbe = false, long? Size = null, string? ExtId = null, string? UserAgent = null, string? Accept = null, string? AcceptLanguage = null, string? Stream = null, bool Youtube = false, string? Browser = null, bool Playlist = false, bool FromNeoBrowser = false, IReadOnlyList<CapturedSubtitle>? Subtitles = null, string? PageUrl = null, QuickSubtitleChoice? Subs = null, NDM.Protocol.PairAudio? Audio = null);
     // Gone: cancelled when the client (native host / extension) closed its end of the pipe while the user was still deciding.
     public record BrowserDownloadResponse(bool Ok, string? Id = null, string? Error = null, bool Cancelled = false, bool HandBack = false);
     /// <summary>Largest size accepted from the browser: 2^50 bytes (1 PiB).</summary>
@@ -48,6 +48,7 @@ public sealed class NativeBridge : IDisposable
     public record ExtensionCaptchaReport(string Report, string Url, int TabId, string Widget, int X, int Y, int W, int H, double Dpr, string Token);
     /// <summary>2.0.0: the host asks which pages the app opened to refresh an expired link (the extension probes only those). Never starts or wakes the app.</summary>
     public const string ActionRefreshWatch = "refresh-watch";
+    public const string ActionSubtitleTracks = "subtitle-tracks";
     /// <summary>2.0.0: the host forwards what the extension found on such a page: contact, sign-in needed, a fresh address, or nothing found.</summary>
     public const string ActionRefreshReport = "refresh-report";
     /// <summary>One refresh the app waits on: the one-time code in the address it opened, the page, the expired address, and when the wait ends (Unix milliseconds).</summary>
@@ -71,6 +72,8 @@ public sealed class NativeBridge : IDisposable
     public bool PipeNameTaken { get; private set; }
     /// <summary>Raised once (on a pool thread) when the first server instance could not be created because the name is taken.</summary>
     public Action<Exception>? OnPipeNameTaken { get; set; }
+    /// <summary>2.1.0: answers the browser's question "which subtitle tracks does this video have" (a plain list, or null while the lookup is still running).</summary>
+    public Func<string, string?, CancellationToken, Task<IReadOnlyList<QuickSubtitleTrack>?>>? OnSubtitleTracks { get; set; }
     public int PendingCaptures => Volatile.Read(ref _pendingCaptures);
     
     public NativeBridge(Action<BrowserDownloadRequest> onRequestReceived, string pipeName = PipeName, Func<ControlRequest, string?>? onControl = null, Action<ExtensionSeen>? onExtensionSeen = null, Func<IReadOnlyList<CaptchaWatchEntry>>? onCaptchaWatch = null, Func<ExtensionCaptchaReport, bool>? onCaptchaReport = null, Func<IReadOnlyList<RefreshWatchEntry>>? onRefreshWatch = null, Func<ExtensionRefreshReport, bool>? onRefreshReport = null)
@@ -196,7 +199,7 @@ public sealed class NativeBridge : IDisposable
             {
                 if (actionElement.ValueKind == JsonValueKind.String && actionElement.GetString() == ActionSelfCheck)
                 {
-                    var pong = Encoding.UTF8.GetBytes("{\"ok\":true,\"selfcheck\":true,\"youtube\":true,\"browser\":true,\"playlist\":true}\n");
+                    var pong = Encoding.UTF8.GetBytes("{\"ok\":true,\"selfcheck\":true,\"youtube\":true,\"browser\":true,\"playlist\":true,\"subs\":true}\n");
                     await pipe.WriteAsync(pong, cancellationToken); await pipe.FlushAsync(cancellationToken);
                     return;
                 }
@@ -231,6 +234,21 @@ public sealed class NativeBridge : IDisposable
                     await pipe.WriteAsync(reportReply, cancellationToken); await pipe.FlushAsync(cancellationToken);
                     return;
                 }
+                if (actionElement.ValueKind == JsonValueKind.String && actionElement.GetString() == ActionSubtitleTracks)
+                {
+                    // 2.1.0: the tracks of one YouTube video for the ribbon. Only the video address and the browser language are read; the answer holds language codes and names, never caption text.
+                    object answer;
+                    try
+                    {
+                        var page = NDM.Protocol.YoutubePageLink.Canonical(ReadString(root, "url", required: true)!);
+                        var lang = ReadString(root, "lang"); if (lang is not null && !SubtitleTracks.OddCode(lang)) { } else lang = null;
+                        var tracks = OnSubtitleTracks is null ? null : await OnSubtitleTracks(page, lang, cancellationToken);
+                        answer = tracks is null ? new { ok = true, wait = true } : new { ok = true, tracks = tracks.Select(t => new { code = t.Code, name = t.Name, auto = t.Auto, orig = t.Original }).ToArray() };
+                    }
+                    catch (Exception ex) when (ex is FormatException or ArgumentException or JsonException) { answer = new { ok = false, error = "bad_request" }; }
+                    await pipe.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(answer) + "\n"), cancellationToken); await pipe.FlushAsync(cancellationToken);
+                    return;
+                }
                 if (actionElement.ValueKind == JsonValueKind.String && actionElement.GetString() == ActionRefreshWatch)
                 {
                     // 2.0.0: the refreshes the app waits on; a bad entry is dropped, never an error for the browser.
@@ -261,7 +279,7 @@ public sealed class NativeBridge : IDisposable
             if (root.TryGetProperty("playlist", out _) && !youtube) throw new FormatException("Unsupported request.");
             if (youtube)
             {
-                if (yt.ValueKind != JsonValueKind.True || root.EnumerateObject().Any(p => p.Name is not ("url" or "youtube" or "playlist" or "extVersion" or "extId" or "browser"))) throw new FormatException("Unsupported request.");
+                if (yt.ValueKind != JsonValueKind.True || root.EnumerateObject().Any(p => p.Name is not ("url" or "youtube" or "playlist" or "extVersion" or "extId" or "browser" or "subs"))) throw new FormatException("Unsupported request.");
                 if (root.TryGetProperty("playlist", out var pl)) { if (pl.ValueKind != JsonValueKind.True) throw new FormatException("Unsupported request."); playlist = true; }
                 try { url = playlist ? NDM.Protocol.YoutubePageLink.CanonicalPlaylist(url) : NDM.Protocol.YoutubePageLink.Canonical(url); } catch (ArgumentException) { throw new FormatException("Unsupported request."); }
             }
@@ -325,7 +343,10 @@ public sealed class NativeBridge : IDisposable
             _ = WatchForHangUpAsync(pipe, gone, stopToken);
             // Queue the request and notify the UI thread
             var subtitles = stream is not null ? ReadSubtitles(root) : new List<CapturedSubtitle>(); // only a stream capture carries them; an older extension sends none
-            var browserRequest = new BrowserDownloadRequest(url, fileName, referer, cookie, response => responseSource.TrySetResult(response), mime, gone.Token, extVersion, noProbe, size, extId, userAgent, accept, acceptLanguage, stream, youtube, browser, playlist, false, subtitles, pageUrl);
+            QuickSubtitleChoice? quickSubs = youtube && !playlist && root.TryGetProperty("subs", out var subsElement) ? QuickSubtitleChoice.FromJson(subsElement) : null; // 2.1.0, optional: a bad value is dropped, never an error
+            // 2.1.0, optional: the sound track of a video-only file (one request, one dialog, one joined file). Checked like the main address; an invalid one is dropped, never an error.
+            NDM.Protocol.PairAudio? pairAudio = !youtube && stream is null && root.TryGetProperty("audio", out var audioElement) ? NDM.Protocol.PairAudioLink.FromJson(audioElement, url) : null;
+            var browserRequest = new BrowserDownloadRequest(url, fileName, referer, cookie, response => responseSource.TrySetResult(response), mime, gone.Token, extVersion, noProbe, size, extId, userAgent, accept, acceptLanguage, stream, youtube, browser, playlist, false, subtitles, pageUrl, quickSubs, pairAudio);
             _onRequestReceived(browserRequest);
             
             // Wait for the UI thread to respond. No time limit: the user decides when to; the wait ends early only if the client hangs up.

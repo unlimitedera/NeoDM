@@ -68,7 +68,7 @@ public sealed partial class DownloadManager
     /// <summary>Address without the fragment, host in lower case, the default port and a lone trailing slash dropped: two spellings of the same link compare equal.</summary>
     private static string? UrlKey(string? url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return null;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "ftp" or "ftps")) return null;
         var path = uri.AbsolutePath.Length > 1 ? uri.AbsolutePath : "";
         return uri.Scheme + "://" + uri.Host.ToLowerInvariant() + (uri.IsDefaultPort ? "" : ":" + uri.Port) + path.TrimEnd('/') + uri.Query;
     }
@@ -83,7 +83,7 @@ public sealed partial class DownloadManager
     public string FolderFor(DownloadRequest request)
     {
         if (request.TargetDirectory is { Length: > 0 } custom) return Path.GetFullPath(custom);
-        var candidate = request.FileName ?? FileNameResolver.Resolve(new Uri(request.Url), null, null, null).Name;
+        var candidate = request.FileName ?? (FtpAddress.IsFtpScheme(request.Url) ? FtpAddress.Parse(request.Url).FileName : FileNameResolver.Resolve(new Uri(request.Url), null, null, null).Name);
         var name = DownloadFileNames.Sanitize(candidate);
         return Path.GetFullPath(pathResolver?.Invoke(new DownloadPathContext(name, request.Url, request.Referer)) ?? downloads);
     }

@@ -5,7 +5,7 @@ using NDM.Core;
 
 namespace NDM.App;
 
-/// <summary>1.9.0 link grabber, step one: finds web links in any text. Only http and https links are kept. Bounded: at most <see cref="MaxLinks"/> links, each at most <see cref="MaxUrlLength"/> characters, and only the first <see cref="MaxInputCharacters"/> characters of the text are read.
+/// <summary>1.9.0 link grabber, step one: finds web links in any text. Only http, https, ftp and ftps links are kept. Bounded: at most <see cref="MaxLinks"/> links, each at most <see cref="MaxUrlLength"/> characters, and only the first <see cref="MaxInputCharacters"/> characters of the text are read.
 /// Trailing punctuation is dropped; a closing parenthesis or bracket stays when the link itself has the opening one (so "(see http://a/b_(c))" keeps "b_(c)"); a bracketed IPv6 host is kept. Links that differ only by a #fragment count as the same link.</summary>
 public static class LinkParser
 {
@@ -15,8 +15,8 @@ public static class LinkParser
     public sealed record Link(string Url, string Host, int Line);
     public sealed record Result(IReadOnlyList<Link> Links, int Duplicates, int Ignored, int TooLong, bool Truncated);
 
-    private static readonly System.Text.RegularExpressions.Regex Scheme = new(@"https?://", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
-    private static readonly System.Text.RegularExpressions.Regex OtherScheme = new(@"(?<![A-Za-z0-9+.\-])(?:ftp|ftps|sftp|file|magnet|javascript|data|mailto|ws|wss)\:", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex Scheme = new(@"(?:https?|ftps?)://", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex OtherScheme = new(@"(?<![A-Za-z0-9+.\-])(?:sftp|file|magnet|javascript|data|mailto|ws|wss)\:", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private static bool Ends(char c) => char.IsWhiteSpace(c) || char.IsControl(c) || c is '<' or '>' or '"' or '`' or '|' or '\\' or '^' || ReservedNames.IsInvisible(c);
 
@@ -44,6 +44,16 @@ public static class LinkParser
             consumed = e;
             var token = Trim(text.AsSpan(s, e - s));
             if (token.Length > maxLength) { tooLong++; continue; }
+            if (FtpAddress.IsFtpScheme(token))
+            {
+                // 2.1.0: an ftp:// or ftps:// link is kept only when the strict FTP address check accepts it (server and file named, no control characters).
+                var ftpKey = token.Contains('#') ? token[..token.IndexOf('#')] : token;
+                if (FtpAddress.TryParse(ftpKey, out _) is not { } ftp) { ignored++; continue; }
+                if (!seen.Add(ftpKey)) { duplicates++; continue; }
+                if (links.Count >= maxLinks) { truncated = true; break; }
+                links.Add(new Link(ftpKey, ftp.Host, line));
+                continue;
+            }
             if (!Uri.TryCreate(token, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || string.IsNullOrEmpty(uri.Host) || uri.UserInfo.Length > 0 || uri.Host.Length > 253) { ignored++; continue; }
             var key = uri.GetLeftPart(UriPartial.Path) + uri.Query;
             if (!seen.Add(key)) { duplicates++; continue; }

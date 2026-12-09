@@ -33,9 +33,9 @@ const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).di
     console.log('browser:', exe, (await call('Browser.getVersion')).product, process.env.NEODM_HEADLESS === '1' ? '(new headless)' : '(headed, off screen)', saveAs ? '+ prompt_for_download' : '');
     const loaded = await call('Extensions.loadUnpacked', { path: path.join(root, 'extension') });
     check('extension loaded under the manifest-key ID', loaded.id === EXT_ID, loaded.id);
-    let sw; for (let i = 0; i < 50 && !sw; i++) { sw = (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && /^chrome-extension:\/\/[a-p]{32}\/background\.js$/.test(t.url)); if (!sw) await sleep(200); }
+    let sw; for (let i = 0; i < 50 && !sw; i++) { sw = (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url === `chrome-extension://${loaded.id}/background.js`); if (!sw) await sleep(200); }
     if (!sw) throw new Error('no service worker');
-    const swS = await attach(sw.targetId), inSw = e => evalIn(swS, e);
+    const swS = await attach(sw.targetId), inSw = e => evalIn(swS, e); await require('./helpers/ext-safety.cjs').guardWorker(inSw, loaded.id);
     // observers and the native stub
     await inSw(`(() => {
       globalThis.__ev = []; globalThis.__native = []; globalThis.__mode = 'ok'; globalThis.__sites = []; globalThis.__delay = 0;

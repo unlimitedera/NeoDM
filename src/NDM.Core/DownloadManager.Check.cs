@@ -7,7 +7,7 @@ namespace NDM.Core;
 public enum LinkAvailability { Online, Offline, Unknown }
 
 /// <summary>What a link check learned without downloading the file. <see cref="IsPage"/>: the address answered with a web page and not a file (the download would fail with the wrong-content message).</summary>
-public sealed record LinkCheckResult(LinkAvailability Availability, long? Length, int? Status, string? FileName, string? ContentType, bool IsPage);
+public sealed record LinkCheckResult(LinkAvailability Availability, long? Length, int? Status, string? FileName, string? ContentType, bool IsPage, DateTimeOffset? Modified = null);
 
 public sealed partial class DownloadManager
 {
@@ -22,6 +22,7 @@ public sealed partial class DownloadManager
         ValidateRequest(request);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         limit.CancelAfter(CheckTotalTimeout);
+        if (FtpAddress.IsFtpScheme(request.Url)) return await CheckFtpAsync(request, limit.Token).ConfigureAwait(false);
         var uri = new Uri(request.Url);
         var memory = MemoryOf(request.Url);
         int? lastStatus = null;

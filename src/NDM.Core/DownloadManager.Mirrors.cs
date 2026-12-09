@@ -55,6 +55,8 @@ public sealed partial class DownloadManager
     private async Task<Probe> ApplyMirrorsAsync(Work w, Probe probe, CancellationToken token)
     {
         if (!probe.Ranges || probe.Open is not null || probe.Length <= 0) return probe;
+        bool pair; lock (gate) pair = w.Request.Audio is not null;
+        if (pair) { SetActiveSource(w, null); return probe; } // 2.1.0: no mirrors for a video + sound pair
         if (probe.Extras is { } extras) await LearnAsync(w, probe, extras, token).ConfigureAwait(false);
         bool any; lock (gate) any = w.Mirrors.Count > 0;
         if (!any) { SetActiveSource(w, null); return probe; }
@@ -235,7 +237,7 @@ public sealed partial class DownloadManager
     /// <summary>The first source of a run failed in a way another source may not: in Automatic mode mark it and let the loop try the next one (no attempt is used up). False when nothing else can take over.</summary>
     private bool FailOver(Work w, Exception ex)
     {
-        if (ex is InsufficientDiskSpaceException or ChecksumMismatchException or WrongContentException or OperationCanceledException) return false;
+        if (ex is InsufficientDiskSpaceException or ChecksumMismatchException or WrongContentException or FileChangedException or OperationCanceledException) return false;
         if (ex is not (HttpRequestException or IOException)) return false;
         lock (gate)
         {
@@ -274,6 +276,7 @@ public sealed partial class DownloadManager
         lock (gate)
         {
             var w = jobs.FirstOrDefault(x => x.Job.Id == id) ?? throw new KeyNotFoundException(id);
+            if (w.Request.Audio is not null) return false; // 2.1.0: a video with a separate sound track has no mirrors to choose from
             if (url is not null)
             {
                 url = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.AbsoluteUri : url;
@@ -310,7 +313,7 @@ public sealed partial class DownloadManager
         lock (gate)
         {
             w = jobs.FirstOrDefault(x => x.Job.Id == id) ?? throw new KeyNotFoundException(id);
-            if (w.Request.StreamKind != StreamKind.None || w.Request.Youtube is not null || w.Job.Status == "Completed") return new MirrorAddResult(false, "unsupported", w.Mirrors.Count, MirrorState.Rejected);
+            if (w.Request.StreamKind != StreamKind.None || w.Request.Youtube is not null || w.Request.Audio is not null || w.Job.Status == "Completed") return new MirrorAddResult(false, "unsupported", w.Mirrors.Count, MirrorState.Rejected);
             total = w.Total;
         }
         if (uri.AbsolutePath.EndsWith(".meta4", StringComparison.OrdinalIgnoreCase) || uri.AbsolutePath.EndsWith(".metalink", StringComparison.OrdinalIgnoreCase))

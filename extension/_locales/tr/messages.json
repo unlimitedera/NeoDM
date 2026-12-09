@@ -473,6 +473,12 @@
   "vb_cant_save": {
     "message": "Bu video kaydedilemiyor"
   },
+  "vb_debug_copied": {
+    "message": "Hata ayıklama bilgisi kopyalandı"
+  },
+  "vb_debug_failed": {
+    "message": "Hata ayıklama bilgisi kopyalanamadı"
+  },
   "vb_choose": {
     "message": "İndir ($COUNT$)",
     "placeholders": {
@@ -485,16 +491,16 @@
     "message": "Video + ses"
   },
   "vb_pair_short": {
-    "message": "2 dosya"
+    "message": "2 indirme"
   },
   "vb_pair_note": {
-    "message": "İki dosya olarak kaydedilir (yalnızca video ve yalnızca ses). Birleştirme sonraki bir sürümde gelecek."
+    "message": "Art arda iki indirme: önce sessiz video, sonra ses. NeoDM bunları henüz birleştirmez."
   },
   "vb_guess": {
     "message": "bu video olabilir"
   },
   "vb_sent_pair": {
-    "message": "Video ve ses iki dosya olarak gönderildi"
+    "message": "Video gönderildi, ses arkadan gelir (iki indirme)"
   },
   "vb_stream_disabled": {
     "message": "NeoDM bu akışı kaydedemez"
@@ -627,5 +633,62 @@
   },
   "subs_hint_dismiss": {
     "message": "Bu notu gizle"
+  },
+  "ytsub_options": {
+    "message": "Altyazı seçenekleri"
+  },
+  "ytsub_tab_whole": {
+    "message": "Tüm video"
+  },
+  "ytsub_tab_with": {
+    "message": "Altyazılı"
+  },
+  "ytsub_tab_only": {
+    "message": "Yalnızca altyazı"
+  },
+  "ytsub_whole_note": {
+    "message": "NeoDM videoyu açar, kaliteyi orada seçersiniz."
+  },
+  "ytsub_language": {
+    "message": "Dil"
+  },
+  "ytsub_format": {
+    "message": "Dosya biçimi"
+  },
+  "ytsub_loading": {
+    "message": "Diller alınıyor..."
+  },
+  "ytsub_none": {
+    "message": "Bu videoda altyazı yok."
+  },
+  "ytsub_unavailable": {
+    "message": "Gönderdikten sonra dili NeoDM'de seçin"
+  },
+  "ytsub_auto": {
+    "message": "otomatik"
+  },
+  "ytsub_with_note": {
+    "message": "Altyazılar videoya eklenir."
+  },
+  "ytsub_only_note": {
+    "message": "Yalnızca altyazı dosyasını kaydeder."
+  },
+  "vb_fb_unfound": {
+    "message": "Bu video henüz bulunamadı. Birkaç saniye oynamasına izin verin ve tekrar basın."
+  },
+  "vb_fb_unfound_debug": {
+    "message": "Bu video henüz bulunamadı. Birkaç saniye oynamasına izin verin ve tekrar basın. Hata ayıklama bilgisini kopyalamak için Shift tuşuna basılı tutarak basın."
+  },
+  "vb_fb_retry": {
+    "message": "Tekrar dene"
+  },
+  "vb_pair_short_one": {
+    "message": "Sesli 1 dosya"
+  },
+  "vb_pair_note_one": {
+    "message": "Tek indirme: NeoDM videoyu ve sesini alır, tek dosyada birleştirir."
+  },
+  "vb_sent_pair_one": {
+    "message": "Gönderildi: sesli video, tek dosya"
   }
 }

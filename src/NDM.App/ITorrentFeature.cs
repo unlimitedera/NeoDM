@@ -24,7 +24,7 @@ public interface ITorrentFeature : IDisposable
     Task<(int Deleted, int Failed)> RemoveAsync(string torrentId, bool deleteFiles);
     IReadOnlyList<string> CompletedIds();
     Task<(int Changed, int Skipped, int Failed)> ChangeAllAsync(bool resume);
-    Task AddMagnetFromAddDialogAsync(string magnet);
+    Task AddMagnetFromAddDialogAsync(string magnet, string? folder = null);
     Task AddMagnetAsync(string magnet);
     Task AddTorrentPathAsync(string path);
     Task PickTorrentFileAsync();
@@ -52,7 +52,7 @@ public sealed class NoTorrentFeature : ITorrentFeature
     public Task<(int Deleted, int Failed)> RemoveAsync(string torrentId, bool deleteFiles) => Task.FromResult((0, 0));
     public IReadOnlyList<string> CompletedIds() => Array.Empty<string>();
     public Task<(int Changed, int Skipped, int Failed)> ChangeAllAsync(bool resume) => Task.FromResult((0, 0, 0));
-    public Task AddMagnetFromAddDialogAsync(string magnet) => Task.CompletedTask;
+    public Task AddMagnetFromAddDialogAsync(string magnet, string? folder = null) => Task.CompletedTask;
     public Task AddMagnetAsync(string magnet) => Task.CompletedTask;
     public Task AddTorrentPathAsync(string path) => Task.CompletedTask;
     public Task PickTorrentFileAsync() => Task.CompletedTask;

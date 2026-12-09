@@ -49,6 +49,15 @@ public sealed class DownloadTabsModel
         if (SelectedId != id) { SelectedId = id; Changed?.Invoke(); }
         return true;
     }
+    /// <summary>2.1.0: puts the tabs in this order (ids that are not tabs are ignored, tabs not listed keep their place after the listed ones). The selection stays.</summary>
+    public void Reorder(IReadOnlyList<string> order)
+    {
+        var next = order.Where(Contains).Distinct(StringComparer.Ordinal).ToList();
+        next.AddRange(ids.Where(x => !next.Contains(x, StringComparer.Ordinal)));
+        if (next.SequenceEqual(ids)) return;
+        ids.Clear(); ids.AddRange(next);
+        Changed?.Invoke();
+    }
     public void SelectNext() { if (ids.Count > 1) Select(ids[(SelectedIndex + 1) % ids.Count]); }
     public void SelectPrevious() { if (ids.Count > 1) Select(ids[(SelectedIndex - 1 + ids.Count) % ids.Count]); }
     /// <summary>Removes the tab. When it was selected, its right neighbour (else the left one) becomes selected. Returns the new selection (null when no tabs are left).</summary>

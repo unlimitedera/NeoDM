@@ -5,8 +5,12 @@
   <TabControl x:Name="Tabs" Grid.Row="0" HorizontalAlignment="Stretch" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" Padding="12" AutomationProperties.Name="{loc:T progress.a11y.download_details}">
     <TabItem x:Name="StatusTab" Header="{loc:T progress.tab.download_status}">
       <Grid Margin="0,4,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="130"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <TextBox x:Name="UrlText" Style="{StaticResource SelectableLine}" FlowDirection="LeftToRight" Grid.ColumnSpan="2" Margin="0,0,0,4" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="{loc:T common.a11y.download_url}"/>
-        <TextBlock Grid.Row="1" Text="{loc:T common.text.status}" Margin="0,1"/><TextBox x:Name="StatusText" Style="{StaticResource SelectableLine}" Grid.Row="1" Grid.Column="1" Margin="0,1,236,1" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.LiveSetting="Polite"/><StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"><TextBlock x:Name="QueueLabel" Text="{loc:T queue.tab.label}" VerticalAlignment="Center" Margin="0,0,6,0"/><ComboBox x:Name="QueueBox" MinHeight="22" Height="22" Padding="6,0" Margin="0,-2" FontSize="12" VerticalContentAlignment="Center" MinWidth="150" MaxWidth="220" SelectionChanged="QueueBox_SelectionChanged" AutomationProperties.Name="{loc:T queue.tab.label}"/></StackPanel>
+        <DockPanel Grid.ColumnSpan="2" Margin="0,0,0,4" LastChildFill="True">
+          <Button x:Name="ChangeLinkButton" DockPanel.Dock="Right" Content="{loc:T changelink.btn}" Click="ChangeLink_Click" MinWidth="110" Margin="8,0,0,0" Padding="10,2" Visibility="Collapsed" AutomationProperties.Name="{loc:T changelink.btn}"/>
+          <TextBlock x:Name="PairNoteText" DockPanel.Dock="Bottom" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
+          <TextBox x:Name="UrlText" Style="{StaticResource SelectableLine}" FlowDirection="LeftToRight" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="{loc:T common.a11y.download_url}"/>
+        </DockPanel>
+        <TextBlock Grid.Row="1" Text="{loc:T common.text.status}" Margin="0,1"/><TextBox x:Name="StatusText" Style="{StaticResource SelectableLine}" Grid.Row="1" Grid.Column="1" Margin="0,1,280,1" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.LiveSetting="Polite"/><StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"><TextBlock x:Name="QueueLabel" Text="{loc:T queue.tab.label}" VerticalAlignment="Center" Margin="0,0,6,0"/><ComboBox x:Name="QueueBox" MinHeight="22" Height="22" Padding="6,0" Margin="0,-2" FontSize="12" VerticalContentAlignment="Center" MinWidth="150" MaxWidth="220" SelectionChanged="QueueBox_SelectionChanged" AutomationProperties.Name="{loc:T queue.tab.label}"/></StackPanel>
         <TextBlock Grid.Row="2" Text="{loc:T progress.text.file_size}" Margin="0,1"/><TextBlock x:Name="SizeText" Text="{Binding DisplaySize}" Typography.NumeralAlignment="Tabular" Grid.Row="2" Grid.Column="1" Margin="0,1"/>
         <TextBlock Grid.Row="3" Text="{loc:T progress.text.downloaded}" Margin="0,1"/><TextBlock x:Name="DownloadedText" Text="{Binding DisplayDownloadedSummary}" Typography.NumeralAlignment="Tabular" Grid.Row="3" Grid.Column="1" Margin="0,1"/>
         <TextBlock Grid.Row="4" Text="{loc:T progress.text.transfer_rate}" Margin="0,1"/><TextBlock x:Name="RateText" Text="{Binding DisplayRate}" Typography.NumeralAlignment="Tabular" Grid.Row="4" Grid.Column="1" Margin="0,1"/>
@@ -68,6 +72,23 @@
       <Button x:Name="RefreshButton" Content="{loc:T refresh.btn}" Click="Refresh_Click" HorizontalAlignment="Left" MinWidth="170"/>
       <TextBlock x:Name="RefreshText" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource MutedBrush}" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed"/>
     </StackPanel>
+    <StackPanel x:Name="ChecksumLinePanel" Visibility="Collapsed" Margin="0,0,0,8">
+      <TextBlock x:Name="ChecksumLine" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+      <ProgressBar x:Name="ChecksumBar" Height="4" Margin="0,6,0,0" Minimum="0" Maximum="100" Visibility="Collapsed" AutomationProperties.Name="{loc:T checksum.label}"/>
+    </StackPanel>
+    <StackPanel x:Name="ChecksumPanel" Visibility="Collapsed" Margin="0,0,0,8">
+      <TextBlock x:Name="ChecksumPanelText" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}" AutomationProperties.LiveSetting="Polite"/>
+      <TextBox x:Name="ChecksumValues" Style="{StaticResource SelectableText}" TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.Name="{loc:T checksum.label}"/>
+      <WrapPanel Margin="0,8,0,0">
+        <Button x:Name="ChecksumKeepButton" Content="{loc:T checksum.btn.keep}" Click="ChecksumKeep_Click" MinWidth="120" Margin="0,0,8,6"/>
+        <Button x:Name="ChecksumAgainButton" Content="{loc:T checksum.btn.download_again}" Click="ChecksumAgain_Click" MinWidth="120" Margin="0,0,8,6"/>
+        <Button x:Name="ChecksumIgnoreButton" Content="{loc:T checksum.btn.ignore}" Click="ChecksumIgnore_Click" MinWidth="120" Margin="0,0,8,6"/>
+      </WrapPanel>
+    </StackPanel>
+    <StackPanel x:Name="FileChangedPanel" Visibility="Collapsed" Margin="0,0,0,8">
+      <TextBlock Text="{loc:T error.file_changed}" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}" AutomationProperties.LiveSetting="Polite"/>
+      <Button x:Name="StartOverButton" Content="{loc:T progress.btn.start_over}" Click="StartOver_Click" HorizontalAlignment="Left" MinWidth="170" Margin="0,8,0,0"/>
+    </StackPanel>
     <StackPanel x:Name="WrongContentPanel" Visibility="Collapsed" Margin="0,0,0,8">
       <TextBlock Text="{loc:T wrongcontent.hint}" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}" AutomationProperties.LiveSetting="Polite"/>
       <Button x:Name="NeoBrowserButton" Content="{loc:T neobrowser.btn.open}" Click="NeoBrowser_Click" HorizontalAlignment="Left" MinWidth="170" Margin="0,8,0,0"/>
@@ -97,6 +118,6 @@
     <ListView x:Name="ConnectionList" Grid.Row="2" Margin="0,10,0,0" MinHeight="90" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" local:ListViewFill.FillColumn="2" local:ListViewFill.MinFillWidth="90" Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource InkBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" AutomationProperties.Name="{loc:T common.a11y.connections}">
       <ListView.View><GridView><GridViewColumn Header="{loc:T progress.col.n}" Width="50" DisplayMemberBinding="{Binding Number}"/><GridViewColumn Header="{loc:T progress.text.downloaded}" Width="140" DisplayMemberBinding="{Binding Downloaded}"/><GridViewColumn Header="{loc:T progress.col.info}" Width="300" DisplayMemberBinding="{Binding Info}"/></GridView></ListView.View>
     </ListView>
-    <TextBox x:Name="AttemptsText" Grid.Row="3" Style="{StaticResource SelectableMuted}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.Name="{loc:T progress.attempts.title}"/>
+    <TextBox x:Name="AttemptsText" Grid.Row="3" Style="{StaticResource SelectableMuted}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.Name="{loc:T progress.attempts.title}" ToolTip="{loc:T progress.attempts.tip}"/>
   </Grid>
 </Grid></UserControl>

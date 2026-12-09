@@ -15,6 +15,15 @@
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>
+    <StackPanel x:Name="ChecksumEdit" Visibility="Collapsed" Margin="0,2,0,0">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="104"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock Text="{loc:T props.field.checksum}" Style="{StaticResource Muted}" VerticalAlignment="Top" Padding="0,6,0,0"/>
+        <TextBox x:Name="ChecksumInput" Grid.Column="1" FlowDirection="LeftToRight" AutomationProperties.Name="{loc:T props.a11y.checksum}"/>
+        <Button x:Name="SetChecksumButton" Grid.Column="2" Content="{loc:T props.btn.set_checksum}" Click="SetChecksum_Click" Margin="8,0,0,0" VerticalAlignment="Top" MinHeight="32"/>
+      </Grid>
+      <TextBlock x:Name="ChecksumMessage" Margin="104,6,0,0" Text="{loc:T props.checksum.help}" Style="{StaticResource Muted}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel>
   </StackPanel></ScrollViewer>
     <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
       <Button Content="{loc:T props.btn.copy_address}" Click="CopyAddress_Click" Margin="0,0,8,0" MinWidth="110" MinHeight="32"/>

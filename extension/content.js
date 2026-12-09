@@ -52,7 +52,7 @@
   function elementInfo(el) {
     let r = keys.get(el); const cs = srcNow(el);
     if (!r) { r = { base: 'e' + FRAME_TAG + (++keySeq).toString(36), gen: 0, cs, t0: 0, seen: Date.now() }; keys.set(el, r); }
-    else if (cs && r.cs !== cs) { r.gen++; r.cs = cs; r.t0 = 0; r.seen = Date.now(); }
+    else if (cs && r.cs !== cs) { r.gen++; r.cs = cs; r.t0 = 0; r.act = 0; r.seen = Date.now(); }
     r.key = r.gen ? r.base + '-' + r.gen : r.base;
     if (typeof WeakRef === 'function' && !byKey.has(r.key)) { byKey.set(r.key, new WeakRef(el)); if (byKey.size > 600) byKey.delete(byKey.keys().next().value); }
     return r;
@@ -77,7 +77,7 @@
   /** Social sites prefix the title with counters ("2.8M views · 1.3K reactions | Title | Facebook"): they are not part of the video's name. */
   const pageTitle = text => { let t = text; for (let i = 0; i < 3; i++) t = t.replace(/^\s*[\d.,]+\s?[KMB]?\s+(views?|reactions?|likes?|comments?)\b[^|]*\|\s*/i, ''); return t.replace(/\s*\|\s*Facebook\s*$/i, '').trim() || text; };
   /** The element's own label, else the heading of the closest container that holds only this element, else the post text around it, else (main or blob video) the page title. */
-  function titleGuess(m, main) {
+  function titleGuess(m, main, noPage = false) {
     const own = clean(m.getAttribute('aria-label') || m.getAttribute('title')); if (own) return own;
     for (let node = m.parentElement, depth = 0; node && node !== document.body && depth < 4; node = node.parentElement, depth++) {
       if (node.querySelectorAll('video,audio').length !== 1) break;
@@ -85,9 +85,75 @@
       const h = node.querySelector('h1,h2,h3'); const text = h && clean(h.textContent); if (text) return text;
     }
     const post = articleText(m); if (post) return post;
-    if (!main && !/^blob:/i.test(m.currentSrc || '')) return '';
+    if (noPage || (!main && !/^blob:/i.test(m.currentSrc || ''))) return '';
     const og = document.querySelector('meta[property="og:title"]');
     return pageTitle(clean((og && og.getAttribute('content')) || document.title));
+  }
+  const onFacebook = () => !!S && S.isFacebookHost(location.hostname);
+  /** 2.1.0 (v5), Facebook: the file name stem of a video, from the container the button sits in (the same text the button's own label is made from). The page title is no source on a reel page (it is updated late while scrolling) and is used only on other Facebook video pages when the container has no text. */
+  function fbTitle(m) {
+    if (!onFacebook()) return '';
+    let s = titleGuess(m, false, true);
+    if (!s && !/\/reels?\//i.test(location.pathname)) { const og = document.querySelector('meta[property="og:title"]'); s = pageTitle(clean((og && og.getAttribute('content')) || document.title)); }
+    return Array.from(String(s || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, 100).join('').trim();
+  }
+  /** True when no other video or audio element of this frame holds a source (only then may a file be tied to this video by timing alone). A reel player keeps its neighbours loaded and a feed keeps many: there timing proves nothing. */
+  const hasSource = o => !!(o.currentSrc || o.getAttribute('src') || o.querySelector('source[src]') || o.srcObject || o.readyState > 0); // a player that lives in a worker gives the element a handle (srcObject), no address
+  const soloPlayer = m => !Array.from(document.querySelectorAll('video,audio')).some(o => o !== m && hasSource(o));
+  /* 2.1.0 (Reels): which video the viewer is looking at, and whether the page address already names it. */
+  const addr = { href: location.href, at: Date.now() };
+  function noteAddress() { if (location.href !== addr.href) { addr.href = location.href; addr.at = Date.now(); } return addr; }
+  const pageVideoId = () => onFacebook() ? S.facebookVideoId(noteAddress().href) : '';
+  const visibleArea = m => { const r = m.getBoundingClientRect(); return Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)); };
+  /** The video on screen: inside the open pop-up when there is one, else the largest visible part (at least half of the video, or a quarter of the window for a video taller than the window) among the ones that play, else among all that hold a source. */
+  function activeVideo() {
+    let vids = Array.from(document.querySelectorAll('video')).filter(hasSource).map(m => ({ m, a: visibleArea(m), play: isPlaying(m) })).filter(x => x.a > 0 && x.a >= Math.min(area(x.m.getBoundingClientRect()) * 0.5, innerWidth * innerHeight * 0.25)); // half of the video, or a quarter of the window when the video is taller than the window
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(d => d.querySelector('video')); if (dialogs.length) vids = vids.filter(x => dialogs.some(d => d.contains(x.m)));
+    const pool = vids.some(x => x.play) ? vids.filter(x => x.play) : vids; pool.sort((a, b) => b.a - a.a);
+    return pool.length ? pool[0].m : null;
+  }
+  /** Remembers since when each video has been the one on screen (Facebook only); returns it. */
+  function noteActive() {
+    const a = onFacebook() ? activeVideo() : null;
+    for (const m of document.querySelectorAll('video')) { const r = keys.get(m); if (!r) continue; if (m === a) { if (!r.act) r.act = Date.now(); } else r.act = 0; }
+    return a;
+  }
+  /** The address names this video only when it changed together with (or after) the video coming on screen, or the video has been on screen long enough for the page to have moved its address. */
+  function addressTrusted(m) { const r = keys.get(m), now = Date.now(); if (!r || !r.act) return false; noteAddress(); return addr.at >= r.act - 400 || now - r.act >= 2000; }
+
+  /* ---- 2.1.0 (v3): the length of a candidate file, read by a detached muted <video preload=metadata> (no autoplay, never in the page): at most 3 at a time, 4 s each, result cached per link ---- */
+  const PROBE_CONC = 3, PROBE_MS = 4000, PROBE_RETRY_MS = 30000, probes = Object.create(null), probeQ = []; let probeBusy = 0, probeSync = 0;
+  function pumpProbes() { while (probeBusy < PROBE_CONC && probeQ.length) runProbe(probeQ.shift()); }
+  function ensureProbes(list) {
+    const now = Date.now(); let started = false;
+    for (const c of list) {
+      const old = probes[c.id]; if (old && (old.state !== 'fail' || now - old.t < PROBE_RETRY_MS)) continue;
+      if (probeQ.length >= 24) break;
+      probes[c.id] = { state: 'pending', dur: 0, t: now, why: '' }; probeQ.push({ id: c.id, urls: [c.url, c.rawUrl].filter((u, i, a) => typeof u === 'string' && /^https?:/i.test(u) && a.indexOf(u) === i) }); started = true;
+    }
+    for (const id of Object.keys(probes)) if (Object.keys(probes).length > 200 && probes[id].state !== 'pending') delete probes[id];
+    if (started) pumpProbes();
+  }
+  function runProbe(job) {
+    probeBusy++; if (probes[job.id]) probes[job.id].t = Date.now();
+    let v = null, done = false, timer = 0, n = 0;
+    const finish = (state, dur, why) => {
+      if (done) return; done = true; clearTimeout(timer);
+      try { if (v) { v.removeAttribute('src'); v.load(); } } catch {} v = null;
+      probes[job.id] = { state, dur, t: Date.now(), why }; probeBusy--; pumpProbes();
+      if (!probeSync) probeSync = setTimeout(() => { probeSync = 0; syncBars(collect()); }, 30); // the buttons are decided again with the new length
+    };
+    const open = () => {
+      if (n >= job.urls.length) return finish('fail', 0, 'no address worked');
+      try {
+        v = document.createElement('video'); v.muted = true; v.defaultMuted = true; v.autoplay = false; v.preload = 'metadata'; v.setAttribute('playsinline', ''); // never attached to the page
+        v.addEventListener('loadedmetadata', () => { const d = v && v.duration; if (Number.isFinite(d) && d > 0) finish('ok', Math.round(d * 1000) / 1000, ''); else { try { v.removeAttribute('src'); v.load(); } catch {} open(); } });
+        v.addEventListener('error', () => { try { v.removeAttribute('src'); v.load(); } catch {} open(); });
+        v.src = job.urls[n++];
+      } catch { finish('fail', 0, 'error'); }
+    };
+    timer = setTimeout(() => finish('fail', 0, 'timeout'), PROBE_MS);
+    open();
   }
   /** Every <video>/<audio> with a usable source: { el, key, url|'' , blob }. DRM-protected elements are skipped. */
   function collect() {
@@ -111,7 +177,7 @@
     for (const f of found) {
       const m = f.el, poster = m.tagName === 'VIDEO' && m.poster && /^https?:/i.test(m.poster) ? m.poster : '';
       const vis = Math.round(visibleFraction(m) * 4) / 4, thumb = grab(m);
-      const s = { key: f.ek, drm: isDrm(m), surface: hiddenStyle(m) || area(m.getBoundingClientRect()) < 4, url: f.blob ? 'blob:' : f.url, tag: m.tagName.toLowerCase(), title: titleGuess(m, m === main), dur: Number.isFinite(m.duration) ? Math.round(m.duration * 10) / 10 : 0, w: m.videoWidth || 0, h: m.videoHeight || 0, playing: isPlaying(m), vis, ...(poster ? { poster } : {}), ...(thumb ? { thumb } : {}) };
+      const s = { key: f.ek, drm: isDrm(m), surface: hiddenStyle(m) || area(m.getBoundingClientRect()) < 4, url: f.blob ? 'blob:' : f.url, tag: m.tagName.toLowerCase(), title: titleGuess(m, m === main), dur: Number.isFinite(m.duration) ? Math.round(m.duration * 10) / 10 : 0, w: m.videoWidth || 0, h: m.videoHeight || 0, playing: isPlaying(m), vis, ...(poster ? { poster } : {}), ...(thumb ? { thumb } : {}), ...(onFacebook() ? { since: elementInfo(m).seen, solo: soloPlayer(m) } : {}) };
       sources.push(s); sig.push({ ...s, thumb: !!thumb });
       if (!ensured) { ensured = true; ensureItems(); }
     }
@@ -224,6 +290,7 @@
         else if (m.n > 0 && !S.isManifestUrl(m.u)) { if (m.s === 206) { H.ranged.add(c); if (H.ranged.size > 400) H.ranged.delete(H.ranged.values().next().value); } H.netSize.set(c, Math.max(H.netSize.get(c) || 0, Math.min(Number(m.n) || 0, 1e13))); capMap(H.netSize, 300); const seg = H.segIndex.get(c); if (seg) H.lastSeg = { manifest: seg, t: Date.now() }; }
         break;
       }
+      case 'rm': { const sb = onFacebook() && H.sbs.get(m.sb); if (sb) { sb.urls.clear(); sb.bytes = 0; } break; } // the page emptied a SourceBuffer for another video: what it held before no longer belongs to this player
       case 'src': if (target && typeof m.a === 'string') H.srcAssigned.set(target, m.a); break;
       case 'srcobj': if (target) H.srcObj.set(target, String(m.t || '').slice(0, 30)); break;
       case 'drm': if (target) H.drm.add(target); break;
@@ -247,7 +314,7 @@
       const ms = H.ms.get(msId);
       for (const sbId of (ms ? ms.sbs : [])) {
         const sb = H.sbs.get(sbId); if (!sb || !sb.bytes) continue;
-        const tagged = Array.from(sb.urls.entries()).filter(([, v]) => !v.g), guessed = Array.from(sb.urls.entries()).filter(([, v]) => v.g), use = tagged.length ? tagged : guessed.length === 1 || guessed.every(([c]) => H.segIndex.has(c)) ? guessed : []; // guesses (bytes the page re-made) only count when they are unambiguous or belong to a known playlist
+        const tagged = Array.from(sb.urls.entries()).filter(([, v]) => !v.g), guessed = Array.from(sb.urls.entries()).filter(([, v]) => v.g), use = tagged.length ? tagged : !onFacebook() && (guessed.length === 1 || guessed.every(([c]) => H.segIndex.has(c))) ? guessed : []; // guesses (bytes the page re-made) only count when they are unambiguous or belong to a known playlist
         const fromList = use.filter(([c]) => H.segIndex.has(c));
         for (const [c] of fromList) wanted.add(H.segIndex.get(c));
         const kind = sb.track === 'audio-only' ? 'audio' : 'video', mime = (sb.mime.split(';')[0] || '').trim();
@@ -256,16 +323,22 @@
         if (loose.length === 1) { const [c, v] = loose[0]; push({ role: 'file', url: v.raw, kind, track: sb.track, size: H.netSize.get(c) || 0, mime, quality: sb.track === 'audio-only' ? '' : (el.videoHeight ? el.videoHeight + 'p' : '') }); }
         else if (loose.length > 1 && !fromList.length) push({ role: 'pieces', url: loose[0][1].raw, kind, track: sb.track, pieces: loose.length });
       }
-      if (!wanted.size && H.lastSeg && Date.now() - H.lastSeg.t < 8000) wanted.add(H.lastSeg.manifest);
-      if (!wanted.size) { const mses = mseElements(); if (mses.length === 1 || (mses.length > 1 && isPlaying(el) && mses.filter(isPlaying).length === 1)) for (const x of topManifests()) wanted.add(canon(x.url)); }
+      if (!wanted.size && !onFacebook() && H.lastSeg && Date.now() - H.lastSeg.t < 8000) wanted.add(H.lastSeg.manifest);
+      if (!wanted.size && !onFacebook()) { const mses = mseElements(); if (mses.length === 1 || (mses.length > 1 && isPlaying(el) && mses.filter(isPlaying).length === 1)) for (const x of topManifests()) wanted.add(canon(x.url)); }
     }
     // a playlist address given straight to the element
     const direct = [cs, el.getAttribute('src') && el.src, H.srcAssigned.get(el)].find(u => httpUrl(u) && S.isManifestUrl(u));
     if (direct) wanted.add(canon(direct));
+    if (onFacebook() && !wanted.size && Number.isFinite(el.duration) && el.duration > 0 && noteActive() === el) { // 2.1.0 (v5): the reel on screen and ONE manifest of the same length (the same +-0.35 s the files are compared with) with a video and a sound track: that manifest belongs to it. Several of the same length: only the one that names the page's reel id.
+      const rid = pageVideoId().replace(/^[a-z]+:/i, ''), cands = Array.from(H.manifests.values()).filter(x => x.type === 'dash' && x.dur > 0 && !x.live && !x.drm && x.variants.some(v => v.audio) && x.variants.some(v => !v.audio) && Math.abs(x.dur - el.duration) <= S.DUR_TOL);
+      const named = x => { try { return new RegExp('(^|[^0-9])' + rid + '([^0-9]|$)').test(new URL(x.url).pathname); } catch { return false; } }, pick = cands.length > 1 ? (rid && addressTrusted(el) ? cands.filter(named) : []) : cands; // the address the page had when the manifest was fetched says nothing (neighbours are fetched ahead under the current address): only the reel id in the manifest's own address counts
+      if (cands.length > 1 && rid && !addressTrusted(el) && !H.retry) { H.retry = setTimeout(() => { H.retry = 0; scheduleHooks(); }, 2100); } // the address may not have caught up with the scroll yet: look again when it has had time to
+      if (pick.length === 1) wanted.add(canon(pick[0].url));
+    }
     for (const key of wanted) {
       let man = H.manifests.get(key);
       if (man) { const top = Array.from(H.manifests.values()).find(x => x.children.map(canon).includes(key)); if (top) man = top; } // a variant playlist is shown as its master
-      if (man) { const h = S.bestHeight(man.variants); push({ role: man.type, url: man.url, kind: 'video', track: 'file', quality: h ? h + 'p' : '', dur: man.dur, live: man.live, drm: man.drm, variants: man.variants.filter(v => !v.audio).length }); }
+      if (man) { const h = S.bestHeight(man.variants); push({ role: man.type, url: man.url, kind: 'video', track: 'file', quality: h ? h + 'p' : '', sound: !(man.type === 'dash' && man.variants.some(v => !v.audio) && !man.variants.some(v => v.audio)), dur: man.dur, live: man.live, drm: man.drm, variants: man.variants.filter(v => !v.audio).length }); }
     }
     if (direct && !out.some(s => s.role === 'hls' || s.role === 'dash')) push({ role: S.streamKindOf(direct, ''), url: direct, kind: 'video', track: 'file' });
     return out.slice(0, 12);
@@ -316,7 +389,11 @@ button{all:unset;cursor:pointer;box-sizing:border-box;font:inherit}button:focus-
 .x{padding:3px 6px;font-size:15px;line-height:1;color:#c7d2de;border-radius:6px}.x:hover,.x:focus-visible{background:#263649;color:#fff}
 .panel{position:absolute;top:100%;margin-top:4px;inset-inline-start:0;min-width:220px;max-width:320px;background:#17212e;border:1px solid #2f4258;border-radius:8px;padding:4px;pointer-events:auto;font-weight:500;line-height:1.35;white-space:normal}
 .panel p{margin:4px 6px;font-size:12px;color:#c7d2de}.o,.a{display:flex;flex-direction:column;gap:2px;width:100%;background:#2c3b4d;color:#fff;padding:6px 9px;border-radius:6px;margin-top:3px}.o:first-child{margin-top:0}.o small{font-weight:400;opacity:.8;font-size:11px}.o[disabled]{opacity:.55;cursor:default;background:#2c3b4d}
-.a{display:inline-block;width:auto;margin-inline-end:4px}.compact .mk,.compact .q{display:none}`;
+.a{display:inline-block;width:auto;margin-inline-end:4px}.compact .mk,.compact .q{display:none}
+.c{display:inline-flex;align-items:center;padding:4px 5px;color:#c7d2de;border-radius:6px}.c:hover,.c:focus-visible,.c[aria-expanded=true]{background:#263649;color:#fff}.c svg,.tab svg{display:block;flex:none}
+.panel.yt{min-width:300px;max-width:360px;padding:6px}.tabs{display:flex;gap:3px;margin-bottom:6px}.tab{flex:1 1 0;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px;border-radius:6px;background:#2c3b4d;color:#c7d2de;text-align:center;font-size:11px;line-height:1.2}.tab:hover,.tab:focus-visible{background:#34495f;color:#fff}.tab[aria-selected=true]{background:#2da57d;color:#fff}
+.yt label{display:block;margin:4px 6px 2px;font-size:11px;color:#c7d2de}.yt select{all:unset;box-sizing:border-box;display:block;width:calc(100% - 12px);margin:0 6px;padding:5px 8px;border:1px solid #2f4258;border-radius:6px;background:#0f1824;color:#fff;font:inherit;cursor:pointer}.yt select:focus-visible{outline:2px solid #39b995}
+.seg{display:flex;gap:3px;margin:0 6px}.seg button{flex:1 1 0;text-align:center;padding:5px 8px;border-radius:6px;background:#2c3b4d;color:#c7d2de}.seg button[aria-pressed=true]{background:#2da57d;color:#fff}.yt .a{display:block;width:calc(100% - 12px);margin:8px 6px 2px;text-align:center;background:#2da57d}.yt .a:hover,.yt .a:focus-visible{background:#34bd90}.yt .a[disabled]{opacity:.6;cursor:default}.yt .st{display:flex;align-items:center;margin:6px}`;
       barRoot.append(style);
     }
     document.documentElement.append(barHost);
@@ -333,30 +410,153 @@ button{all:unset;cursor:pointer;box-sizing:border-box;font:inherit}button:focus-
     const kind = o.type === 'pair' ? t('vb_pair') : m.track === 'audio-only' ? t('kind_audio_only') : m.track === 'video-only' ? t('kind_video_only') : t('kind_video');
     const mime = (S.extensionFor(m) || '').replace('.', '').toUpperCase();
     if (o.type === 'stream') return { title: [streamLabel(m), q, S.fmtDuration(m.dur)].filter(Boolean).join(' '), sub: t('vb_download_stream') };
-    return { title: [kind, q, mime].filter(Boolean).join(' '), sub: [size, o.type === 'pair' ? t('vb_pair_note') : '', o.guess ? t('vb_guess') : ''].filter(Boolean).join(' \u00b7 ') };
+    return { title: [kind, q, mime].filter(Boolean).join(' '), sub: [size, o.type === 'pair' ? t(pairCap() ? 'vb_pair_note_one' : 'vb_pair_note') : '', o.guess ? t('vb_guess') : ''].filter(Boolean).join(' \u00b7 ') };
   };
   const streamLabel = i => i.stream === 'dash' ? t('kind_stream_dash') : i.stream === 'hls' ? t('kind_stream_hls') : t('kind_stream_pieces');
-  const reasonText = r => t(S.STREAM_REASON_KEY[r] || 'vb_reason_none');
+  const reasonText = (r, rec) => r === 'fbnone' ? t(rec && (rec.fails || 0) >= 3 ? 'vb_fb_unfound_debug' : 'vb_fb_unfound') : t(S.STREAM_REASON_KEY[r] || 'vb_reason_none');
   /** The specific reason a listed stream cannot be saved, in one short line ('Protected (DRM)', 'Live stream: ...'). */
   const blockText = i => ({ drm: t('vb_stream_drm'), live: t('vb_reason_live'), pieces: t('vb_stream_pieces') })[S.streamBlock(i)] || t('vb_stream_disabled');
   function sendOptionRequests(rec, opt) {
     return opt.type === 'pair' ? [opt.main, opt.audio] : [opt.main];
   }
-  async function barDownload(rec, opt) {
+  /* ---- 2.1.0, item 36: the video button of a YouTube page gets three tabs: Whole video, With subtitles, Subtitles only. The languages come from NeoDM (through the service worker); the pick travels with the page link. ---- */
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const YT_ICONS = { video: 'M3 6h12v12H3z M15 10l6-3v10l-6-3', cc: 'M3 5h18v14H3z M7 11h4 M13 11h4 M7 15h6', file: 'M6 3h9l4 4v14H6z M15 3v4h4 M9 12h6 M9 16h6', caret: 'M6 9l6 6 6-6' };
+  function ytIcon(name) {
+    const svg = document.createElementNS(SVG_NS, 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '14'); svg.setAttribute('height', '14'); svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS(SVG_NS, 'path'); p.setAttribute('d', YT_ICONS[name]); p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '1.8'); p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round'); svg.append(p); return svg;
+  }
+  const ytState = rec => rec.yt || (rec.yt = { tab: 'whole', status: 'idle', tracks: [], pick: -1, fmt: 'srt', page: '', tries: 0 });
+  function ytReset(rec) { const page = S.youtubePage(location.href); const y = ytState(rec); if (y.page !== page) { rec.yt = null; ytState(rec).page = page; } }
+  /** Asks the service worker (and so NeoDM) for the languages of this video once; a lookup that is still running is asked again after a moment, once. */
+  async function ytLoad(rec) {
+    const y = ytState(rec); if (y.status === 'loading' || y.status === 'ok' || y.status === 'none') return;
+    y.status = 'loading'; rec.sig = ''; fillBar(rec);
+    let last = '', fmt = '';
+    try { const s = await chrome.storage.local.get(['subsLast', 'subsFmt']); last = typeof s.subsLast === 'string' ? s.subsLast : ''; fmt = s.subsFmt === 'vtt' ? 'vtt' : 'srt'; } catch {}
+    y.fmt = fmt || 'srt';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let r = null; try { r = await chrome.runtime.sendMessage({ action: 'youtube-subs', url: y.page }); } catch { r = null; }
+      if (S.youtubePage(location.href) !== y.page) return;
+      if (r && r.ok === true && r.wait !== true) {
+        y.tracks = S.subtitleTracks(r.tracks); y.pick = S.defaultSubtitleIndex(y.tracks, last, navigator.language || ''); y.status = y.tracks.length ? 'ok' : 'none'; rec.sig = ''; fillBar(rec); return;
+      }
+      if (!(r && r.ok === true && r.wait === true) || attempt === 1) break;
+      await new Promise(res => setTimeout(res, 2500));
+    }
+    y.status = 'fail'; rec.sig = ''; fillBar(rec);
+  }
+  function buildYoutubePanel(rec, panel, opt) {
+    const y = ytState(rec);
+    const mkp = text => { const p = document.createElement('p'); p.textContent = text; return p; };
+    const tabs = document.createElement('div'); tabs.className = 'tabs'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', t('ytsub_options'));
+    for (const [id, label, ic] of [['whole', t('ytsub_tab_whole'), 'video'], ['with', t('ytsub_tab_with'), 'cc'], ['only', t('ytsub_tab_only'), 'file']]) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'tab'; b.setAttribute('role', 'tab'); b.setAttribute('data-tab', id); b.setAttribute('aria-selected', String(y.tab === id)); b.append(ytIcon(ic), document.createTextNode(label));
+      b.addEventListener('click', e => { if (!e.isTrusted) return; y.tab = id; rec.sig = ''; fillBar(rec); if (id !== 'whole') ytLoad(rec); rec.measure = true; wake(); });
+      tabs.append(b);
+    }
+    panel.append(tabs);
+    let subs = null;
+    if (y.tab === 'whole') panel.append(mkp(t('ytsub_whole_note')));
+    else if (y.status === 'loading' || y.status === 'idle') { const st = document.createElement('div'); st.className = 'st'; const sp = document.createElement('span'); sp.className = 'spin'; st.append(sp, document.createTextNode(t('ytsub_loading'))); panel.append(st); }
+    else if (y.status !== 'ok') panel.append(mkp(y.status === 'none' ? t('ytsub_none') : t('ytsub_unavailable')));
+    else {
+      const lab = document.createElement('label'); lab.textContent = t('ytsub_language'); const sel = document.createElement('select'); sel.setAttribute('aria-label', t('ytsub_language')); sel.setAttribute('data-role', 'language');
+      y.tracks.forEach((tr, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = tr.name + ' (' + tr.code + ')' + (tr.auto ? ' \u00b7 ' + t('ytsub_auto') : ''); if (i === y.pick) o.selected = true; sel.append(o); });
+      sel.addEventListener('change', () => { y.pick = Number(sel.value) || 0; });
+      const fl = document.createElement('label'); fl.textContent = t('ytsub_format'); const seg = document.createElement('div'); seg.className = 'seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', t('ytsub_format'));
+      for (const f of ['srt', 'vtt']) { const b = document.createElement('button'); b.type = 'button'; b.textContent = f.toUpperCase(); b.setAttribute('data-fmt', f); b.setAttribute('aria-pressed', String(y.fmt === f)); b.addEventListener('click', e => { if (!e.isTrusted) return; y.fmt = f; rec.sig = ''; fillBar(rec); }); seg.append(b); }
+      panel.append(lab, sel, fl, seg, mkp(y.tab === 'only' ? t('ytsub_only_note') : t('ytsub_with_note')));
+      const tr = y.tracks[y.pick]; if (tr) subs = { mode: y.tab, lang: tr.code, auto: tr.auto === true, fmt: y.fmt };
+    }
+    const send = document.createElement('button'); send.type = 'button'; send.className = 'a'; send.textContent = rec.busy ? t('ribbon_waiting') : t('youtube_ribbon'); send.disabled = !!rec.busy; send.setAttribute('data-act', 'send');
+    send.addEventListener('click', e => { if (!e.isTrusted) return; const pick = y.tab !== 'whole' && y.status === 'ok' ? y.tracks[Number(panel.querySelector('select')?.value ?? y.pick)] : null; barDownload(rec, opt, pick ? { mode: y.tab, lang: pick.code, auto: pick.auto === true, fmt: y.fmt } : null, pick); });
+    panel.append(send);
+    return subs;
+  }
+  /** Facebook: what the button offered when it was drawn must still be right when it is pressed (the viewer may have scrolled on in between). Returns the button record and option to use now, or null (the button is redrawn from fresh data and the press is dropped). */
+  function settleChoice(rec, opt) {
+    noteActive(); noteAddress();
+    const found = collect(); syncBars(found);
+    const f = found.find(x => x.el === rec.el), cur = f && bars.get(f.ek); if (!cur || !cur.res) return null;
+    const same = cur.res.options.find(o => o.type === opt.type && o.main.id === opt.main.id && (o.audio ? o.audio.id : '') === (opt.audio ? opt.audio.id : ''));
+    return same ? { rec: cur, opt: same } : null;
+  }
+
+  /* ---- 2.1.0 (v3): Shift + click on the NeoDM button of a Facebook video copies a debug text for the owner instead of downloading (an explicit user gesture; nothing else is ever written to the clipboard).
+     The text holds no cookie, no signature value (query values of media links are replaced by *, the key names stay), no account name (names in the page path are replaced), no page text. ---- */
+  const FB_PATH_WORDS = new Set(['reel', 'reels', 'watch', 'videos', 'video', 'share', 'r', 'v', 'posts', 'permalink.php', 'story.php', 'photo', 'groups', 'stories', 'live']);
+  const safePath = p => String(p || '').split('/').map(x => !x || FB_PATH_WORDS.has(x.toLowerCase()) || /^\d+$/.test(x) || /^pfbid/i.test(x) ? x : '<name>').join('/');
+  const maskLink = u => { try { const x = new URL(u); return x.hostname + safePathLink(x.pathname) + (x.search ? '?' + Array.from(new Set(Array.from(x.searchParams.keys()))).map(k => k + '=*').join('&') : ''); } catch { return '(unreadable)'; } };
+  const safePathLink = p => String(p || '').slice(0, 160); // a media file path holds no account name
+  function debugText(rec) {
+    const now = Date.now(), L = [], f = n => Math.round(n * 100) / 100, fb = onFacebook();
+    let version = ''; try { version = chrome.runtime.getManifest().version; } catch {}
+    L.push('NeoDM Facebook debug, extension ' + version);
+    L.push('page: ' + location.hostname + safePath(location.pathname) + ' (query removed)');
+    const vids = Array.from(document.querySelectorAll('video')), act = fb ? activeVideo() : null; L.push('video elements: ' + vids.length);
+    const bar = new Map(Array.from(bars.values()).map(r => [r.el, r])), boxes = []; const boxOf = m => { const b = m.closest('[role="dialog"],[role="article"],article,[data-pagelet]') || m.parentElement; let i = boxes.indexOf(b); if (i < 0) { boxes.push(b); i = boxes.length - 1; } return b ? '#' + i + ' <' + b.tagName.toLowerCase() + (b.getAttribute('role') ? ' role=' + b.getAttribute('role') : '') + '>' : 'none'; };
+    vids.slice(0, 30).forEach((m, i) => {
+      const r = m.getBoundingClientRect(), cs = m.currentSrc || '', kind = /^blob:/i.test(cs) ? 'blob' : /^https?:/i.test(cs) ? 'http' : 'none', br = bar.get(m);
+      const ms = /^blob:/i.test(cs) ? (H.byBlob.has(cs) ? 'MediaSource seen by the hook' : 'blob without a hooked MediaSource') : m.srcObject ? 'srcObject (' + (H.srcObj.get(m) || 'unknown') + ')' : 'no';
+      L.push(`[${i}] rect=${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)} visible=${f(visibleFraction(m))} paused=${m.paused} muted=${m.muted} t=${f(m.currentTime)} dur=${Number.isFinite(m.duration) ? f(m.duration) : String(m.duration)} readyState=${m.readyState} src=${kind} mediaSource=${ms} container=${boxOf(m)} button=${br ? (br.node && !br.node.classList.contains('off') ? 'shown' : 'hidden') + (br === rec ? ' (this one)' : '') : 'none'} active=${m === act ? 'yes' : 'no'}`);
+    });
+    const res = rec.res || {}, m = res.match, chosen = new Set((m && m.cands || []).filter(c => c.chosen).map(c => c.id));
+    const o0 = res.options && res.options[0]; if (o0 && !m) { chosen.add(o0.main.id); if (o0.audio) chosen.add(o0.audio.id); }
+    const list = m ? m.cands : S.probeCandidates(items, rec.key).map(i => ({ id: i.id, kind: i.kind, track: i.track, quality: i.quality || '', first: i.first || i.time || 0, proven: !!(i.hookOwned && i.owner === rec.key) }));
+    L.push('candidate files: ' + list.length + (m ? '' : ' (no length comparison was made for this button; the files listed are the ones the page loaded recently)'));
+    list.forEach((c, i) => { const it = items.find(x => x.id === c.id), p = probes[c.id]; L.push(`  (${i}) ${it ? maskLink(it.url) : '(gone)'} kind=${c.kind}/${c.track} quality=${c.quality || '-'} seen=${c.first ? Math.round((now - c.first) / 100) / 10 : '?'}s before click probe=${p ? (p.state === 'ok' ? f(p.dur) + ' s' : p.state === 'pending' ? 'pending' : 'timeout/failed' + (p.why ? ' (' + p.why + ')' : '')) : 'none'} proof=${c.proven ? 'yes' : 'no'} chosen=${chosen.has(c.id) ? 'yes' : 'no'}`); });
+    let appended = 0; for (const sb of H.sbs.values()) appended += sb.bytes || 0;
+    L.push(`hook: running=${H.ok} mediaSources=${H.ms.size} sourceBuffers=${H.sbs.size} appendedBytes=${appended}` + (H.ok === true && !appended ? ' (the page-world hook saw no appendBuffer)' : ''));
+    vids.slice(0, 30).forEach((el, i) => { const cs = el.currentSrc || '', id = /^blob:/i.test(cs) ? H.byBlob.get(cs) : '', ms = id && H.ms.get(id); if (ms) { const sbs = ms.sbs.map(x => H.sbs.get(x)).filter(Boolean); L.push(`  element [${i}]: bytes appended=${sbs.reduce((a, x) => a + (x.bytes || 0), 0)} files named=${sbs.reduce((a, x) => a + x.urls.size, 0)}`); } });
+    const o = res.options && res.options[0];
+    L.push(`button: state=${res.state || 'none'}${res.reason ? ' reason=' + res.reason : ''} offers=${o ? o.type : 'nothing'}`);
+    L.push('decision: ' + (m && m.why ? m.why : res.state === 'unsupported' && res.reason === 'fbnone' ? 'nothing of this video could be named safely: the button sends nothing' : res.state === 'checking' ? 'still checking' : 'no length comparison') + (m ? ' [' + m.state + ']' : ''));
+    { // v5: what a click would send now (nothing is sent by this copy)
+      const would = !o ? 'nothing (the button would say: could not find this video yet)' : o.type === 'stream' ? 'ONE request: stream ' + o.main.stream + ' ' + maskLink(o.main.url) + (o.main.dur ? ' (length ' + f(o.main.dur) + ' s)' : '') : o.type === 'pair' ? (pairCap() ? 'ONE request: video ' + maskLink(o.main.url) + ' with its sound ' + maskLink(o.audio.url) + ' (NeoDM joins them into one file)' : 'TWO requests, video first: ' + maskLink(o.main.url) + ' then sound: ' + maskLink(o.audio.url)) : 'ONE request: file ' + maskLink(o.main.url);
+      L.push('click would send: ' + would); L.push('route: ' + (!o ? 'none' : o.type === 'stream' ? 'stream' : o.type === 'pair' ? (pairCap() ? 'pair-one-request' : 'pair') : 'single'));
+      L.push('file title it would use: ' + (fbTitle(rec.el) ? '"' + fbTitle(rec.el) + '"' : '(none)') + '; tab title is ' + (fbTitle(rec.el) && document.title && !document.title.includes(fbTitle(rec.el)) ? 'different' : 'not used'));
+      const mans = Array.from(H.manifests.values()); L.push('manifest candidates: ' + mans.length);
+      mans.slice(-6).forEach((x, i) => { const bound = items.some(it => it.track === 'stream' && canon(it.url) === canon(x.url) && it.owner === rec.key); L.push(`  (${i}) ${x.type} ${maskLink(x.url)} length=${x.dur ? f(x.dur) + ' s' : '?'} tracks=${x.variants.filter(v => !v.audio).length} video + ${x.variants.filter(v => v.audio).length} sound live=${x.live} drm=${x.drm} matches the video length=${rec.el && Number.isFinite(rec.el.duration) && x.dur ? (Math.abs(x.dur - rec.el.duration) <= S.DUR_TOL ? 'yes' : 'no') : '?'} tied to this video=${bound ? 'yes' : 'no'}`); });
+    }
+    L.push('page address at click: ' + location.hostname + safePath(location.pathname) + '; reel id from the address: ' + (S.facebookVideoId(location.href) || 'none') + '; address trusted for the active video: ' + (act ? addressTrusted(act) : 'n/a'));
+    return L.join('\n');
+  }
+  async function debugCopy(rec) {
+    let ok = false;
+    let text = ''; try { text = debugText(rec); } catch { text = ''; }
+    if (text) { try { await navigator.clipboard.writeText(text); ok = true; } catch { ok = false; } }
+    if (text && !ok) { // the page did not allow the clipboard API: the same text through a short-lived text box (still only this explicit gesture)
+      let ta = null; try { ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'; document.documentElement.append(ta); ta.select(); ok = document.execCommand('copy') === true; } catch { ok = false; } finally { try { ta && ta.remove(); } catch {} }
+    }
+    showHideNotice(null, ok ? t('vb_debug_copied') : t('vb_debug_failed'));
+  }
+  /** 2.1.0 (item 42): whether the native host takes a video-only file and its sound in ONE request (asked once per page on Facebook, through the worker's ping). */
+  let hostPair = false, pairAsked = false;
+  function pairCap() {
+    if (!pairAsked && onFacebook()) { pairAsked = true; try { chrome.runtime.sendMessage({ action: 'media-caps' }).then(r => { hostPair = r?.pair === true; }, () => {}); } catch {} }
+    return hostPair;
+  }
+  async function barDownload(rec, opt, subs, track) {
     if (rec.busy || !opt) return;
+    if (onFacebook() && opt.type !== 'youtube') { const cur = settleChoice(rec, opt); if (!cur) return; rec = cur.rec; opt = cur.opt; if (rec.busy) return; }
     rec.busy = true; rec.status = null; rec.open = false; fillBar(rec);
     try {
       let last = null;
       if (opt.type === 'youtube') {
         const url = S.youtubePage(location.href);
-        last = url && url === opt.main.url ? await chrome.runtime.sendMessage({ action: 'youtube-ribbon', url }) : { ok: false, error: t('youtube_stale') };
+        last = url && url === opt.main.url ? await chrome.runtime.sendMessage({ action: 'youtube-ribbon', url, ...(subs ? { subs } : {}) }) : { ok: false, error: t('youtube_stale') };
+        if (subs && track && last && last.ok === true) { try { chrome.storage.local.set({ subsLast: S.subtitleRemember(track), subsFmt: subs.fmt }); } catch {} }
       } else
       for (const item of sendOptionRequests(rec, opt)) {
-        last = await chrome.runtime.sendMessage({ action: 'media-download', id: item.id });
+        // 2.1.0 fix: on Facebook the worker tests the link first; with no link the CDN accepts it sends the post address instead (viaPost), and the audio half of a pair is not sent on its own
+        last = await chrome.runtime.sendMessage({ action: 'media-download', id: item.id, ...(onFacebook() ? { title: fbTitle(rec.el), ...(opt.type === 'pair' && item === opt.main && opt.audio ? { partner: opt.audio.id } : {}) } : {}) });
+        if (last && last.unfound === true) { rec.fails = (rec.fails || 0) + 1; break; }
         if (!(last && last.ok === true && typeof last.id === 'string' && last.id.trim())) break;
+        if (last.paired === true) break; // 2.1.0 (item 42): the host took the video and its sound in ONE request; nothing more to send
       }
       const ok = !!(last && last.ok === true && typeof last.id === 'string' && last.id.trim());
-      rec.status = ok ? { ok: true, text: opt.type === 'pair' ? t('vb_sent_pair') : t('ribbon_accepted') } : { ok: false, text: (last && last.error) || t('ribbon_not_accepted') };
+      rec.status = ok ? { ok: true, text: opt.type === 'pair' ? t(last.paired === true ? 'vb_sent_pair_one' : 'vb_sent_pair') : t('ribbon_accepted') } : last && last.unfound === true ? { ok: false, text: t((rec.fails || 0) >= 3 ? 'vb_fb_unfound_debug' : 'vb_fb_unfound') } : { ok: false, text: (last && last.error) || t('ribbon_not_accepted') };
     } catch { rec.status = { ok: false, text: t('ribbon_bridge_unavailable') }; }
     rec.busy = false; fillBar(rec);
     setTimeout(() => { rec.status = null; fillBar(rec); }, 6150);
@@ -365,7 +565,7 @@ button{all:unset;cursor:pointer;box-sizing:border-box;font:inherit}button:focus-
   const RIBBON_NOTICE_MS = 4620;
   let noticeHost = null, noticeTimer = 0, noticeFade = 0;
   function clearHideNotice() { clearTimeout(noticeTimer); clearTimeout(noticeFade); if (noticeHost) { noticeHost.remove(); noticeHost = null; } }
-  function showHideNotice(undo) {
+  function showHideNotice(undo, text) {
     if (!isTop) return;
     clearHideNotice();
     const h = document.createElement('div'); h.setAttribute('data-neodm-ribbon-notice', '');
@@ -375,10 +575,9 @@ button{all:unset;cursor:pointer;box-sizing:border-box;font:inherit}button:focus-
     st.textContent = `.n{display:flex;align-items:center;gap:8px;font:11px/1.3 system-ui,Segoe UI,sans-serif;color:#f4f7fa;background:#17212e;border:1px solid #2f4258;border-radius:8px;padding:3px 8px;opacity:.6;transition:opacity .5s linear;pointer-events:auto;max-width:240px}
 .n.out{opacity:0}.a{all:unset;cursor:pointer;color:#39b995;font-weight:600;text-decoration:underline}.a:focus-visible{outline:2px solid #39b995;outline-offset:1px}@media (prefers-reduced-motion:reduce){.n{transition:none}}`;
     const n = document.createElement('div'); n.className = 'n'; n.dir = NeoI18n.isRtl() ? 'rtl' : 'ltr'; n.setAttribute('role', 'status');
-    const msg = document.createElement('span'); msg.textContent = t('ribbon_hidden_notice');
-    const u = document.createElement('button'); u.type = 'button'; u.className = 'a'; u.textContent = t('vb_undo');
-    u.addEventListener('click', e => { if (!e.isTrusted) return; clearHideNotice(); undo(); });
-    n.append(msg, u); r.append(st, n); document.documentElement.append(h); noticeHost = h;
+    const msg = document.createElement('span'); msg.textContent = text || t('ribbon_hidden_notice');
+    n.append(msg);
+    if (undo) { const u = document.createElement('button'); u.type = 'button'; u.className = 'a'; u.textContent = t('vb_undo'); u.addEventListener('click', e => { if (!e.isTrusted) return; clearHideNotice(); undo(); }); n.append(u); } r.append(st, n); document.documentElement.append(h); noticeHost = h;
     noticeFade = setTimeout(() => n.classList.add('out'), RIBBON_NOTICE_MS - 500);
     noticeTimer = setTimeout(clearHideNotice, RIBBON_NOTICE_MS);
   }
@@ -419,10 +618,10 @@ button{all:unset;cursor:pointer;box-sizing:border-box;font:inherit}button:focus-
   function fillBar(rec) {
     const n = rec.parts; if (!n) return;
     const res = rec.res || { state: 'checking', options: [], streams: [] }, st = rec.status;
-    const sig = JSON.stringify([res.state, res.reason, res.options.map(o => [o.main.id, o.audio && o.audio.id, o.main.size, o.main.quality]), res.streams.map(i => [i.id, i.live, i.drm]), !!rec.busy, st && st.text, !!rec.open, !!rec.menu, rec.compact, cornerNow()]);
+    const sig = JSON.stringify([res.state, res.reason, res.options.map(o => [o.main.id, o.audio && o.audio.id, o.main.size, o.main.quality, o.main.title]), res.streams.map(i => [i.id, i.live, i.drm]), !!rec.busy, st && st.text, rec.fails || 0, !!rec.open, !!rec.menu, rec.compact, cornerNow(), rec.yt && [rec.yt.tab, rec.yt.status, rec.yt.pick, rec.yt.fmt, rec.yt.tracks.length]]);
     if (rec.sig === sig) return; rec.sig = sig;
     const node = rec.node, pill = n.pill, panel = n.panel;
-    node.className = 'b ' + res.state + (rec.compact ? ' compact' : '') + (node.classList.contains('off') ? ' off' : ''); pill.textContent = ''; panel.textContent = ''; panel.hidden = true;
+    node.className = 'b ' + res.state + (rec.compact ? ' compact' : '') + (node.classList.contains('off') ? ' off' : ''); pill.textContent = ''; panel.textContent = ''; panel.hidden = true; panel.classList.remove('yt');
     const mk = document.createElement('span'); mk.className = 'mk'; mk.textContent = 'NeoDM';
     const dl = document.createElement('button'); dl.type = 'button'; dl.className = 'd'; dl.setAttribute('data-act', 'main');
     const q = document.createElement('span'); q.className = 'q';
@@ -432,24 +631,32 @@ button{all:unset;cursor:pointer;box-sizing:border-box;font:inherit}button:focus-
     for (const type of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick']) node.addEventListener(type, e => e.stopPropagation()); // the page must not see clicks on the button (a link around the video would open)
     if (res.state === 'checking') { dl.disabled = false; dl.setAttribute('aria-disabled', 'true'); const sp = document.createElement('span'); sp.className = 'spin'; dl.append(sp, document.createTextNode(t('vb_checking'))); }
     else if (res.options[0]?.type === 'youtube') { dl.textContent = rec.busy ? t('ribbon_waiting') : t('youtube_ribbon'); dl.title = t('youtube_ribbon'); }
-    else if (res.state === 'unsupported') { dl.textContent = t('vb_cant_save'); dl.setAttribute('aria-expanded', String(!!rec.open)); }
+    else if (res.state === 'unsupported') { dl.textContent = res.reason === 'fbnone' ? t('vb_fb_retry') : t('vb_cant_save'); dl.setAttribute('aria-expanded', String(!!rec.open)); }
     else if (res.state === 'choose') { dl.textContent = rec.busy ? t('ribbon_waiting') : t('vb_choose', String(res.options.length)); dl.setAttribute('aria-expanded', String(!!rec.open)); dl.setAttribute('aria-haspopup', 'true'); }
     else dl.textContent = rec.busy ? t('ribbon_waiting') : st && st.ok ? t('ribbon_sent') : res.options[0] && res.options[0].type === 'stream' ? t('vb_download_stream') : t('bar_download');
-    dl.disabled = !!rec.busy;
+    dl.disabled = !!rec.busy; if (res.state === 'unsupported' && res.reason === 'fbnone') dl.title = reasonText('fbnone', rec); // the long text sits in the panel that opens on a press and in the tooltip: a pill with a long text would not fit on a small video and would hide itself
     const only = res.options[0];
-    q.textContent = st && !st.ok ? st.text : res.state === 'ready' && only ? barText(only.main) + (only.type === 'pair' ? ' \u00b7 ' + t('vb_pair_short') : '') : ''; q.title = st ? st.text : only ? only.main.url : ''; q.className = 'q' + (st ? (st.ok ? ' ok' : ' err') : '');
+    q.textContent = st && !st.ok ? st.text : res.state === 'unsupported' && res.reason === 'fbnone' ? '' : res.state === 'ready' && only ? barText(only.main) + (only.type === 'pair' ? ' \u00b7 ' + t(pairCap() ? 'vb_pair_short_one' : 'vb_pair_short') : '') : ''; q.title = st ? st.text : res.state === 'unsupported' && res.reason === 'fbnone' ? reasonText('fbnone', rec) : only ? only.main.url : ''; q.className = 'q' + (st ? (st.ok ? ' ok' : ' err') : '');
     dl.addEventListener('click', e => { if (!e.isTrusted) return;
+      if (e.shiftKey && onFacebook()) { e.preventDefault(); debugCopy(rec); return; } // Shift + click: debug text to the clipboard, nothing is downloaded
       if (e.detail > 0 && res.state === 'ready') dl.blur();
       if (res.state === 'ready') barDownload(rec, only);
+      else if (res.state === 'unsupported' && res.reason === 'fbnone') { rec.fails = (rec.fails || 0) + 1; rec.open = true; rec.menu = false; rec.sig = ''; syncBars(collect()); fillBar(rec); rec.measure = true; wake(); } // nothing can be sent: the press only looks again and says so (3 failed presses add the debug hint)
       else if (res.state === 'choose' || res.state === 'unsupported') { rec.open = !rec.open; rec.menu = false; rec.sig = ''; fillBar(rec); if (rec.open) { const first = panel.querySelector('button:not([disabled])'); if (first && e.detail === 0) first.focus(); } rec.measure = true; wake(); }
     });
-    pill.append(mk, dl, q, x);
-    if (rec.open && res.state === 'choose') {
+    if (only && only.type === 'youtube' && res.state === 'ready') {
+      const caret = document.createElement('button'); caret.type = 'button'; caret.className = 'c'; caret.title = t('ytsub_options'); caret.setAttribute('aria-label', t('ytsub_options')); caret.setAttribute('aria-haspopup', 'true'); caret.setAttribute('aria-expanded', String(!!rec.open)); caret.append(ytIcon('caret'));
+      caret.addEventListener('click', e => { if (!e.isTrusted) return; rec.open = !rec.open; rec.menu = false; rec.sig = ''; if (rec.open) ytReset(rec); fillBar(rec); if (rec.open && ytState(rec).tab !== 'whole') ytLoad(rec); rec.measure = true; wake(); });
+      pill.append(mk, dl, caret, q, x);
+    } else pill.append(mk, dl, q, x);
+    if (rec.open && only && only.type === 'youtube' && res.state === 'ready') { panel.hidden = false; panel.classList.add('yt'); buildYoutubePanel(rec, panel, only); }
+    else if (rec.open && res.state === 'choose') {
+      panel.classList.remove('yt');
       panel.hidden = false; panel.removeAttribute('role');
       for (const o of res.options) { const l = optionLabel(o), b = document.createElement('button'); b.type = 'button'; b.className = 'o'; b.setAttribute('role', 'menuitem'); const a = document.createElement('span'); a.textContent = l.title; const s = document.createElement('small'); s.textContent = l.sub; b.append(a, s); b.addEventListener('click', e => { if (!e.isTrusted) return; barDownload(rec, o); }); panel.append(b); }
       for (const i of res.blocked || []) { const b = document.createElement('button'); b.type = 'button'; b.className = 'o'; b.disabled = true; b.setAttribute('aria-disabled', 'true'); const a = document.createElement('span'); a.textContent = [streamLabel(i), i.quality, S.fmtDuration(i.dur)].filter(Boolean).join(' '); const s = document.createElement('small'); s.textContent = blockText(i); b.append(a, s); panel.append(b); }
     } else if (rec.open && res.state === 'unsupported') {
-      panel.hidden = false; const p = document.createElement('p'); p.textContent = reasonText(res.reason);
+      panel.hidden = false; const p = document.createElement('p'); p.textContent = reasonText(res.reason, rec);
       panel.append(p);
       for (const i of res.blocked || []) { const p2 = document.createElement('p'); p2.textContent = [streamLabel(i), i.quality, S.fmtDuration(i.dur)].filter(Boolean).join(' ') + ' \u00b7 ' + blockText(i); panel.append(p2); }
     }
@@ -493,7 +700,10 @@ button{all:unset;cursor:pointer;box-sizing:border-box;font:inherit}button:focus-
         const rec = bars.get(f.ek) || { key: f.ek, el: f.el, node: null }; bars.set(f.ek, rec); rec.el = f.el;
         const play = isPlaying(f.el), info = elementInfo(f.el);
         if (play && !info.t0) info.t0 = Date.now();
-        let res = S.resolveElement({ key: f.ek, drm: isDrm(f.el), url: f.url, blob: f.blob, yt: S.isYouTubeHost(location.href) || S.isYouTubeHost(topHost()), age: Date.now() - (info.t0 || info.seen) }, media);
+        const fb = onFacebook(), act = fb ? noteActive() : null;
+        const dur = fb && Number.isFinite(f.el.duration) && f.el.duration > 0 ? f.el.duration : 0;
+        if (fb && dur) ensureProbes(S.probeCandidates(media, f.ek));
+        let res = S.resolveElement({ key: f.ek, drm: isDrm(f.el), url: f.url, blob: f.blob, ...(fb ? { fb, since: info.seen, solo: soloPlayer(f.el), rid: pageVideoId(), title: titleGuess(f.el, false), active: act === f.el, ...(dur ? { dur, probes, now: Date.now() } : {}) } : {}), yt: S.isYouTubeHost(location.href) || S.isYouTubeHost(topHost()), age: Date.now() - (info.t0 || info.seen) }, media);
         // Only this frame's current canonical page may be handed off. Embedded players retain an explanation.
         const page = isTop ? S.youtubePage(location.href) : '';
         if (page && !isDrm(f.el)) res = { state: 'ready', reason: '', options: [{ type: 'youtube', main: { id: page, url: page } }], streams: [] };
@@ -671,6 +881,7 @@ button{all:unset;cursor:pointer;box-sizing:border-box;font:inherit}button:focus-
     for (const e of events) document.addEventListener(e, ev => { if (ev.type !== 'timeupdate' && ev.type !== 'progress') { schedule(); wake(); } noteEvent(ev); }, { capture: true, passive: true });
     document.addEventListener('encrypted', ev => { if (isMedia(ev.target)) { H.drm.add(ev.target); schedule(); } }, { capture: true, passive: true });
     addEventListener('scroll', () => { schedule(); wake(); }, { capture: true, passive: true });
+    if (onFacebook()) setInterval(() => { if (document.visibilityState !== 'hidden' && location.href !== addr.href) { noteAddress(); schedule(); wake(); scheduleHooks(); } else if (H.manifests.size && document.visibilityState !== 'hidden') scheduleHooks(); /* a manifest is tied to the reel on screen by what is true NOW (length, address): look again every half second, nothing is sent unless the answer changed */ }, 500); // a single-page address change (pushState) raises no event the extension can hear
     addEventListener('resize', () => { schedule(); wake(); }, { passive: true });
     document.addEventListener('fullscreenchange', () => { syncBars(collect()); wake(); });
     addEventListener('pointermove', e => { ptr = { x: e.clientX, y: e.clientY }; wake(); }, { capture: true, passive: true });
@@ -708,6 +919,6 @@ button{all:unset;cursor:pointer;box-sizing:border-box;font:inherit}button:focus-
     if (c.videoButtonEnabled || c.videoButtonCorner) syncBars(collect());
   });
   globalThis.__neodmRibbon = { refresh: scanDom, items: () => items.slice(), highlight, unhighlight, contextTarget, hookSources, hooks: () => ({ ok: H.ok, ms: H.ms.size, sbs: H.sbs.size, manifests: H.manifests.size, detail: Array.from(H.sbs.values()).map(sb => [sb.track, sb.bytes, Array.from(sb.urls.entries()).map(([k, v]) => [k.split('/').pop(), v.g])]), ranged: Array.from(H.ranged).map(k => k.split('/').pop()) }), channel: () => ({ name: channelName, token: channelToken }),
-    bars: () => Array.from(bars.values()).map(r => { const boxOf = n => { if (!n) return null; const b = n.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height, text: n.textContent, disabled: !!n.disabled }; }; const d = r.parts && r.parts.pill ? r.parts.pill.querySelector('.d') : null, b = d ? d.getBoundingClientRect() : null, pill = r.parts && r.parts.pill ? r.parts.pill.getBoundingClientRect() : null; return { key: r.key, id: r.res && r.res.options[0] && r.res.options[0].main.id, state: r.res && r.res.state, reason: r.res && r.res.reason, mode: r.mode || '', corner: cornerNow(), text: d ? d.textContent : '', shown: !!r.node && !r.node.classList.contains('off'), transform: r.node ? r.node.style.transform : '', dl: b ? { x: b.left, y: b.top, w: b.width, h: b.height } : null, pill: pill ? { x: pill.left, y: pill.top, w: pill.width, h: pill.height } : null, x: boxOf(r.parts && r.parts.pill && r.parts.pill.querySelector('.x')), panel: r.parts ? Array.from(r.parts.panel.querySelectorAll('button')).map(boxOf) : [], reasonText: r.parts && !r.parts.panel.hidden ? r.parts.panel.textContent : '' }; }),
+    bars: () => Array.from(bars.values()).map(r => { const boxOf = n => { if (!n) return null; const b = n.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height, text: n.textContent, disabled: !!n.disabled }; }; const d = r.parts && r.parts.pill ? r.parts.pill.querySelector('.d') : null, b = d ? d.getBoundingClientRect() : null, pill = r.parts && r.parts.pill ? r.parts.pill.getBoundingClientRect() : null; return { key: r.key, id: r.res && r.res.options[0] && r.res.options[0].main.id, state: r.res && r.res.state, reason: r.res && r.res.reason, mode: r.mode || '', corner: cornerNow(), text: d ? d.textContent : '', q: r.parts && r.parts.pill && r.parts.pill.querySelector('.q') ? r.parts.pill.querySelector('.q').textContent : '', fails: r.fails || 0, status: r.status ? r.status.text : '', shown: !!r.node && !r.node.classList.contains('off'), transform: r.node ? r.node.style.transform : '', dl: b ? { x: b.left, y: b.top, w: b.width, h: b.height } : null, pill: pill ? { x: pill.left, y: pill.top, w: pill.width, h: pill.height } : null, x: boxOf(r.parts && r.parts.pill && r.parts.pill.querySelector('.x')), panel: r.parts ? Array.from(r.parts.panel.querySelectorAll('button')).map(boxOf) : [], reasonText: r.parts && !r.parts.panel.hidden ? r.parts.panel.textContent : '' }; }),
     layout, debug: () => ({ ptr, view: [innerWidth, innerHeight], buttonOn, recs: Array.from(bars.values()).map(r => { const b = r.el.getBoundingClientRect(); return { key: r.key, rect: [b.left, b.top, b.width, b.height], w: r.w, h: r.h, node: !!r.node, connected: r.el.isConnected }; }) }), dispose() { obs.disconnect(); clearTimeout(timer); clearInterval(tick); unhighlight(); host?.remove(); barHost?.remove(); delete globalThis.__neodmRibbon; } };
 })();

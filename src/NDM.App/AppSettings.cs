@@ -70,8 +70,17 @@ public sealed class AppSettings
     public bool WatchClipboardForLinks { get; set; } = false;
     /// <summary>1.9.0: recent package names and folders typed in the link grabber (newest first, 25 at most).</summary>
     public List<string> RecentPackageNames { get; set; } = new();
+    /// <summary>2.1.0: the folders last chosen in the Add download window (most recent first, at most 8). Never part of a backup or a problem report: they are paths on this PC.</summary>
+    public List<string> RecentSaveFolders { get; set; } = new();
     /// <summary>1.5.9: kinds of finished downloads (Video, Music, Pictures, Documents, Archives) that open without the confirmation window. Empty = always ask. Programs, scripts, shortcuts, Office files and unknown types can never be listed: <see cref="OpenFilePolicy"/> ignores unknown names and never maps a risky file to a kind. Schema 7.</summary>
     public List<string> OpenWithoutAsking { get; set; } = new();
+    /// <summary>2.1.0, clip window: the caption styles the person saved under a name (at most 12). No schema change: a missing list loads as empty; part of backup and restore.</summary>
+    public List<SavedCaptionStyle> CaptionStyles { get; set; } = new();
+    /// <summary>2.1.0, clip window: the caption look used last, so the next clip starts with it. Null = the first ready-made look.</summary>
+    public CaptionStyle? CaptionLast { get; set; }
+    /// <summary>2.1.0, clip window: the subtitle language picked last ("en" or "en|auto"), so the next clip starts with it.</summary>
+    public string? ClipCaptionLanguage { get; set; }
+
     /// <summary>1.6.0, Options > Downloads: pieces of a streaming download (HLS, DASH) fetched at the same time, 1 to 16. Schema 8.</summary>
     public int StreamConnections { get; set; } = 8;
     /// <summary>1.11.0, Options > Downloads and the Playlist dialog: how many videos of one YouTube playlist download at the same time, 1 to 4 (default 1).</summary>
@@ -94,12 +103,22 @@ public sealed class AppSettings
     public bool CategoryTreeExpanded { get; set; } = true;
     /// <summary>1.16.0: the Queues section of the sidebar is open or closed; null until the user chooses (then it is open when more than one queue exists).</summary>
     public bool? QueuesSectionExpanded { get; set; }
+    /// <summary>2.1.0: which queue nodes of the sidebar are open (queue id to open or closed), remembered per queue. A queue without an entry is open.</summary>
+    public Dictionary<string, bool> QueueNodesOpen { get; set; } = new();
     /// <summary>1.11.0, View > Show selection checkboxes: the leading checkbox column and bulk action bar of the download list. A settings file without the key loads as on.</summary>
     public bool ShowSelectionCheckboxes { get; set; } = true;
     /// <summary>1.10.0, Options > Appearance: a soft single-colour sweep runs over the bars of downloads that are receiving data. Windows animation settings override it. Schema 10 switches it on for existing users.</summary>
     public bool AnimateProgressBars { get; set; } = true;
     /// <summary>2.0.0: show the optional Server column (country and answer time) in the download list.</summary>
     public bool ShowServerColumn { get; set; }
+    /// <summary>2.1.0 (item 41): the download list's columns in display order (key, shown, width in pixels; 0 = the default width). Empty = the default layout.
+    /// The Server column's shown state stays in <see cref="ShowServerColumn"/>. Part of the settings backup.</summary>
+    public List<ListColumnState> ListColumns { get; set; } = new();
+    /// <summary>2.1.0: the remembered sort of the download list (a column key, empty = no sort) and its direction.</summary>
+    public string ListSortKey { get; set; } = "";
+    public bool ListSortDescending { get; set; }
+    /// <summary>2.1.0: the download list is grouped by day (Today, Yesterday, Earlier).</summary>
+    public bool ListGroupByDay { get; set; }
     /// <summary>2.0.0: the first-run setup was shown (or skipped). A settings file from an older version loads as done, so only a new install sees it.</summary>
     public bool SetupDone { get; set; }
     /// <summary>1.15.0, Options > Downloads: ask what to do when a download is added to the queue while the running downloads already fill every slot. On by default. Schema 12.</summary>
@@ -218,8 +237,11 @@ public sealed class AppSettings
             settings.UpdateToastVersion = (settings.UpdateToastVersion ?? "").Length is > 0 and <= 24 ? settings.UpdateToastVersion! : "";
             settings.PicturesFolder ??= "Pictures";
             settings.OpenWithoutAsking = OpenFilePolicy.Normalize(settings.OpenWithoutAsking);
+            settings.CaptionStyles = SavedCaptionStyle.Clean(settings.CaptionStyles); settings.CaptionLast = settings.CaptionLast?.Normalized(); settings.ClipCaptionLanguage = settings.ClipCaptionLanguage is { Length: > 0 and <= 30 } l && SubtitleRequest.SafeCode(l.Split('|')[0]) ? l : null;
             settings.SettingsSchema = CurrentSchema;
+            settings.ListColumns = ListColumnState.Clean(settings.ListColumns); settings.ListSortKey = ListColumnState.ValidKey(settings.ListSortKey) ? settings.ListSortKey : "";
             CategoryRules.Normalize(settings);
+            settings.RecentSaveFolders = (settings.RecentSaveFolders ?? new()).Where(PlainFolder.IsLocal).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
             settings.RecentPackageNames = (settings.RecentPackageNames ?? new()).Where(n => n is { Length: > 0 and <= 120 }).Distinct(StringComparer.OrdinalIgnoreCase).Take(25).ToList();
             if (string.IsNullOrWhiteSpace(settings.DownloadDirectory) || !Path.IsPathFullyQualified(settings.DownloadDirectory)) settings.DownloadDirectory = new AppSettings().DownloadDirectory;
             else if (string.Equals(Path.GetFileName(settings.DownloadDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), "New Download Manager", StringComparison.OrdinalIgnoreCase)) settings.DownloadDirectory = new AppSettings().DownloadDirectory;
@@ -273,9 +295,9 @@ public sealed class AppSettings
         EnableCategoryFolders = source.EnableCategoryFolders; MarkDownloadedFiles = source.MarkDownloadedFiles; SettingsSchema = source.SettingsSchema;
         ProgramsFolder = source.ProgramsFolder; CompressedFolder = source.CompressedFolder;
         CustomCategories = source.CustomCategories.Select(c => c.Clone()).ToList(); BuiltInCategories = source.BuiltInCategories.ToDictionary(e => e.Key, e => e.Value.Clone());
-        WatchClipboardForLinks = source.WatchClipboardForLinks; RecentPackageNames = source.RecentPackageNames.ToList();
+        WatchClipboardForLinks = source.WatchClipboardForLinks; RecentPackageNames = source.RecentPackageNames.ToList(); RecentSaveFolders = source.RecentSaveFolders.ToList();
         FinishChecksAutomatically = source.FinishChecksAutomatically;
-        MusicFolder = source.MusicFolder; VideoFolder = source.VideoFolder; DocumentsFolder = source.DocumentsFolder; PicturesFolder = source.PicturesFolder; ShowServerColumn = source.ShowServerColumn; SetupDone = source.SetupDone; CategoryTreeExpanded = source.CategoryTreeExpanded; QueuesSectionExpanded = source.QueuesSectionExpanded; ShowSelectionCheckboxes = source.ShowSelectionCheckboxes; AnimateProgressBars = source.AnimateProgressBars;
+        MusicFolder = source.MusicFolder; VideoFolder = source.VideoFolder; DocumentsFolder = source.DocumentsFolder; PicturesFolder = source.PicturesFolder; ShowServerColumn = source.ShowServerColumn; ListColumns = ListColumnState.Clean(source.ListColumns); ListSortKey = ListColumnState.ValidKey(source.ListSortKey) ? source.ListSortKey : ""; ListSortDescending = source.ListSortDescending; ListGroupByDay = source.ListGroupByDay; SetupDone = source.SetupDone; CategoryTreeExpanded = source.CategoryTreeExpanded; QueuesSectionExpanded = source.QueuesSectionExpanded; ShowSelectionCheckboxes = source.ShowSelectionCheckboxes; AnimateProgressBars = source.AnimateProgressBars;
         CompletionAction = source.CompletionAction; CompletionRemember = source.CompletionRemember;
         CompletionForceClose = source.CompletionForceClose; CompletionIgnoreScheduled = source.CompletionIgnoreScheduled;
         RunProgramEnabled = source.RunProgramEnabled; RunProgramPath = source.RunProgramPath; RunProgramArguments = source.RunProgramArguments;
@@ -291,6 +313,7 @@ public sealed class AppSettings
         CheckForUpdates = source.CheckForUpdates; UpdateNotifications = source.UpdateNotifications; UpdateToastVersion = source.UpdateToastVersion; BridgeWatchdogEnabled = source.BridgeWatchdogEnabled; LastUpdateCheckUtc = source.LastUpdateCheckUtc; SkippedUpdateVersion = source.SkippedUpdateVersion;
         MutedExtensionVersions = source.MutedExtensionVersions.ToList();
         OpenWithoutAsking = OpenFilePolicy.Normalize(source.OpenWithoutAsking);
+        CaptionStyles = SavedCaptionStyle.Clean(source.CaptionStyles); CaptionLast = source.CaptionLast?.Normalized(); ClipCaptionLanguage = source.ClipCaptionLanguage;
         ExtensionNoticeTimes = new Dictionary<string, DateTimeOffset>(source.ExtensionNoticeTimes);
         BrowserExtensions = source.BrowserExtensions.Select(r => new BrowserExtensionRecord { Browser = r.Browser, Version = r.Version, LastSeen = r.LastSeen, Channel = r.Channel, NoticedKey = r.NoticedKey }).ToList();
         SessionCompletionAction = source.SessionCompletionAction;
@@ -337,6 +360,29 @@ public sealed class AppSettings
 }
 
 public enum TorrentEncryptionMode { Disabled, Enabled, Required }
+
+/// <summary>2.1.0 (item 41): one column of the download list as saved in settings: its key, whether it is shown and its width (0 = default).</summary>
+public sealed class ListColumnState
+{
+    /// <summary>Every column key the list knows, in the default order. "check" and "name" are always shown.</summary>
+    public static readonly string[] Keys = { "check", "name", "size", "status", "progress", "remaining", "speed", "server", "package", "added", "completed", "duration", "avgspeed", "queue", "category", "folder", "site", "checksum", "source" };
+    public string Key { get; set; } = "";
+    public bool Visible { get; set; }
+    public double Width { get; set; }
+    public static bool ValidKey(string? key) => key is not null && Array.IndexOf(Keys, key) >= 0;
+    /// <summary>Drops unknown and repeated keys and impossible widths; an empty or damaged list means the default layout.</summary>
+    public static List<ListColumnState> Clean(List<ListColumnState>? list)
+    {
+        var result = new List<ListColumnState>(); var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var c in list ?? new())
+        {
+            if (c is null || !ValidKey(c.Key) || !seen.Add(c.Key)) continue;
+            double width = double.IsFinite(c.Width) && c.Width >= 24 && c.Width <= 2000 ? Math.Round(c.Width) : 0;
+            result.Add(new ListColumnState { Key = c.Key, Visible = c.Visible || c.Key is "check" or "name", Width = width });
+        }
+        return result;
+    }
+}
 
 /// <summary>Windows DPAPI (CurrentUser) wrapper: secrets are readable only by the same Windows account on the same machine.</summary>
 public static class ProxySecret

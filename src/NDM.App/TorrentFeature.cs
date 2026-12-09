@@ -78,11 +78,12 @@ public sealed class TorrentFeature : ITorrentFeature
         return (changed, skipped, failed);
     }
 
-    public Task AddMagnetFromAddDialogAsync(string magnet) => ShowMagnetDialogAsync(magnet);
+    public Task AddMagnetFromAddDialogAsync(string magnet, string? folder = null) => ShowMagnetDialogAsync(magnet, folder);
 
-    private async Task ShowMagnetDialogAsync(string magnet)
+    private async Task ShowMagnetDialogAsync(string magnet, string? folder = null)
     {
         var dialog = new TorrentAddWindow(_settings, magnet, null, async (uri, timeout, ct) => await (await _controller.EnsureAsync()).FetchMetadataAsync(uri, timeout, ct), statusProbe: () => _controller.Service?.CurrentMetadataStatus) { Owner = Window };
+        if (folder is not null) dialog.PresetFolder(folder); // the "Save to" the user chose in Add download
         await FinishAddAsync(dialog);
     }
 

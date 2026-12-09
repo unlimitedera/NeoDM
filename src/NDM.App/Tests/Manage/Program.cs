@@ -271,11 +271,11 @@ internal static partial class ManageTests
             Call(window, "ContextRedownload_Click");
             PumpUntil(() => m.Jobs.Single(j => j.Id == completed.Id) is { Status: "Completed", FileName: "menu (1).bin" }, "Redownload completes");
             Check(File.Exists(completed.FilePath) && File.Exists(m.Jobs.Single(j => j.Id == completed.Id).FilePath), "Redownload keeps the first file and creates a second one");
-            // Refresh address via the prompt (auto-filled)
-            EventManager.RegisterClassHandler(typeof(TextPromptWindow), FrameworkElement.LoadedEvent, new RoutedEventHandler((s, _) =>
+            // Change link (2.1.0) through its window: the address is typed and checked; the name differs and nothing proves the file, so the question is answered with Continue anyway
+            EventManager.RegisterClassHandler(typeof(ChangeLinkWindow), FrameworkElement.LoadedEvent, new RoutedEventHandler(async (s, _) =>
             {
-                var w = (TextPromptWindow)s; Field<TextBox>(w, "Input").Text = server.BaseUrl + "/range-new";
-                Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() => w.Accept()));
+                var w = (ChangeLinkWindow)s; Field<TextBox>(w, "Address").Text = server.BaseUrl + "/range-new";
+                await w.CheckAsync(); if (w.LastCheck is { Verdict: LinkVerdict.Unproven }) await w.ContinueAnywayAsync();
             }));
             list.SelectedItems.Clear(); list.SelectedItems.Add(window.Rows.First(r => r.FileName == "bad.bin")); Pump(100);
             Call(window, "ContextRefreshUrl_Click");

@@ -182,6 +182,8 @@ public partial class PlaylistOptionsDialog : Window
         UpdateFolder();
     }
 
+    /// <summary>2.1.0: the folder chosen in Add download counts as typed by the user, so the category rules do not replace it.</summary>
+    public void PresetFolder(string path) { folderEdited = true; Folder.Text = path; }
     private void Folder_Changed(object sender, TextChangedEventArgs e) { if (!automatic) folderEdited = true; UpdateFinalFolder(); }
     private void Package_Changed(object sender, TextChangedEventArgs e) { if (!automatic) packageEdited = true; UpdateFinalFolder(); }
     private void UpdateFolder()

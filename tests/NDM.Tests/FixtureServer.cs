@@ -125,8 +125,17 @@ internal sealed class FixtureServer : IDisposable
                 int old;
                 do { old = Volatile.Read(ref peakRanges); if (active <= old) break; } while (Interlocked.CompareExchange(ref peakRanges, active, old) != old);
             }
-            await stream.WriteAsync(Encoding.ASCII.GetBytes(response.ToString()), stop.Token);
             var injected = path == "/asymmetric-retry" && newTail && Interlocked.CompareExchange(ref dynamicFailureInjected, 1, 0) == 0;
+            if (injected)
+            {
+                // The cut only counts when the client is still waiting for this answer. A dynamic split may replace the new tail at once; the client then closes its end
+                // (nothing is sent yet, so it cannot keep draining the body) and the fault is armed again for the next tail. This keeps one real mid-body drop per run.
+                using var window = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); window.CancelAfter(250);
+                try { if (await stream.ReadAsync(new byte[1], window.Token) == 0) { Interlocked.Exchange(ref dynamicFailureInjected, 0); injected = false; counted = false; return; } }
+                catch (IOException) { Interlocked.Exchange(ref dynamicFailureInjected, 0); return; }
+                catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
+            }
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(response.ToString()), stop.Token);
             var until = path == "/truncate" ? Math.Min(end, 32767) : (path == "/range-retry" && requestCount == 2) || injected ? Math.Min(end, start + 32767) : end;
             for (var offset = start; offset <= until;)
             {

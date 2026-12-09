@@ -88,6 +88,29 @@ public sealed class LinkGrabberLogic
         return new(added, dup, already, parsed.Ignored, parsed.TooLong, parsed.Truncated);
     }
 
+    /// <summary>2.1.0 site crawl: adds the files a crawl found as ordinary rows (checkbox ticked, name and size from the server when it was asked). Links already in the table are not added twice; links already in the download list are marked. Returns how many rows were added.</summary>
+    public int AddCrawled(IEnumerable<CrawlHit> hits)
+    {
+        var known = Entries.Select(e => e.Url).ToHashSet(StringComparer.Ordinal);
+        var queued = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var job in _manager.Jobs) { if (Uri.TryCreate(job.Url, UriKind.Absolute, out var u)) queued.Add(u.GetLeftPart(UriPartial.Path) + u.Query); }
+        int added = 0;
+        foreach (var hit in hits)
+        {
+            if (!Uri.TryCreate(hit.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) continue;
+            var url = uri.GetLeftPart(UriPartial.Path) + uri.Query;
+            if (!known.Add(url)) continue;
+            if (Entries.Count >= LinkParser.MaxLinks) break;
+            var name = LinkParser.GuessName(url);
+            var state = queued.Contains(url) ? LinkState.Duplicate : LinkState.Ready;
+            var row = new LinkEntry { Url = url, Host = uri.IdnHost, GuessedName = name, Name = name, Stream = StreamMessages.KindFromAddress(url), State = state, Selected = state == LinkState.Ready };
+            if (hit.Asked || hit.Size is not null || hit.Name is not null) row.ApplyCheck(new LinkCheckResult(LinkAvailability.Online, hit.Size, 200, hit.Name, hit.ContentType, false));
+            if (state == LinkState.Duplicate) row.State = LinkState.Duplicate;
+            Entries.Add(row); added++;
+        }
+        return added;
+    }
+
     /// <summary>The check pass. Skipped by default for addresses that look single use (the same rule the browser capture uses), for YouTube links and for stream playlists. Concurrency is small and the run can be cancelled; rows that were not reached stay as they were.</summary>
     public async Task CheckAsync(IEnumerable<LinkEntry> rows, CancellationToken cancellation, IProgress<(int Done, int Total)>? progress = null, int concurrency = CheckConcurrency)
     {

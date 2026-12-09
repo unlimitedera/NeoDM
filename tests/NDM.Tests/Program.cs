@@ -82,6 +82,113 @@ var tests = new (string Name, Func<Task> Run)[]
     ("2.0.0 pausing at one at once holds the queue; resume releases it", () => V2000Tests.PauseHoldsQueueAtOne(Paths())),
     ("2.0.0 pausing at two at once: first in line, second pause, option off", () => V2000Tests.PauseFirstInLineAtTwo(Paths())),
     ("2.0.0 Pause queue, Hold queue, Resume queue, restart, schedule", () => V2000Tests.QueuePauseHoldResume(Paths())),
+    ("2.1.0 fault server: whole, ranged, If-Range miss", V2100Tests.FaultServerSelfCheck),
+    ("2.1.0 stalled host: waits, retries with backoff, plain failure, parts kept", () => V2100Tests.StallFailsPlainly(Paths())),
+    ("2.1.0 stalled host recovers by itself", () => V2100Tests.StallRecovers(Paths())),
+    ("2.1.0 repeated stalls step the connections down and say why", () => V2100Tests.StallStepsDownAndSaysWhy(Paths())),
+    ("2.1.0 a slow host or a dropped connection is not a stall", () => V2100Tests.SlowAndDroppedAreNotStalls(Paths())),
+    ("2.1.0 resume compares the last 64 KB and sends If-Range", () => V2100Tests.ResumeChecksOverlap(Paths())),
+    ("2.1.0 a flipped byte re-fetches that part with a plain note", () => V2100Tests.FlippedByteRefetchesPart(Paths())),
+    ("2.1.0 only the damaged part starts over", () => V2100Tests.OnlyDamagedPartIsFetchedAgain(Paths())),
+    ("2.1.0 a changed ETag asks before restarting", () => V2100Tests.ChangedEtagAsksBeforeRestart(Paths())),
+    ("2.1.0 a 200 instead of 206 asks before restarting", () => V2100Tests.Plain200InsteadOf206Asks(Paths())),
+    ("2.1.0 site crawl: scanner finds every address form", V2100CrawlTests.ScannerFindsEverything),
+    ("2.1.0 site crawl: page and file rules, wildcard patterns", V2100CrawlTests.RulesAndPatterns),
+    ("2.1.0 site crawl: nested folders, depth, start folder boundary", V2100CrawlTests.NestedFoldersDepthAndBoundaries),
+    ("2.1.0 site crawl: loops end and every page is read once", V2100CrawlTests.LoopsEndAndEveryPageIsReadOnce),
+    ("2.1.0 site crawl: attachment script and light questions, capped", V2100CrawlTests.AttachmentScriptAndLightQuestions),
+    ("2.1.0 site crawl: JSON, base href, entities, srcset", V2100CrawlTests.JsonBaseEntitiesAndSrcset),
+    ("2.1.0 site crawl: a page over 4 MB is cut", V2100CrawlTests.PageOver4MbIsCut),
+    ("2.1.0 site crawl: other sites and a private-network redirect", V2100CrawlTests.OtherSitesAndPrivateRedirect),
+    ("2.1.0 site crawl: cancel in the middle", V2100CrawlTests.CancelMidCrawl),
+    ("2.1.0 site crawl: too many requests stops politely", V2100CrawlTests.TooManyRequestsStopsPolitely),
+    ("2.1.0 site crawl: file types, patterns, page limit, pages at once", V2100CrawlTests.FiltersLimitsAndParallelism),
+    ("2.1.0 site crawl: cookies stay with their site, the proxy applies, speed limit", V2100CrawlTests.CookiesProxyAndSpeed),
+    ("2.1.0 site crawl: a page built in the browser gives the hint", V2100CrawlTests.BrowserBuiltPageGivesTheHint),
+    ("2.1.0 site crawl: the guard is required", V2100CrawlTests.GuardRequiredAndLimitsClamped),
+    ("2.1.0 clip: invalid ranges refused, times read and written, name and saved spec", V2100ClipTests.RangesAndTimes),
+    ("2.1.0 clip: shape sizes never above the source, frame position, blurred bars sizes", V2100ClipTests.Layouts),
+    ("2.1.0 clip: planner forces Exact for crops and codecs, safe headers", V2100ClipTests.PlannerRules),
+    ("2.1.0 clip: quick and exact cut durations, start frame, tag, faststart", V2100ClipTests.QuickAndExactDurations),
+    ("2.1.0 clip: MP3, M4A and OGG copy outputs", V2100ClipTests.AudioOutputs),
+    ("2.1.0 clip: every shape has its size and the crop sits where the frame is", V2100ClipTests.ShapesSizesAndCropPosition),
+    ("2.1.0 clip: keyframed frame move and blurred-bar fit", V2100ClipTests.KeyframedMoveAndBlurredBars),
+    ("2.1.0 clip: remote file fetches only the needed part, cookie sent", V2100ClipTests.RemoteRangesAndHeaders),
+    ("2.1.0 clip: cancel in the fetch step and in the cut step", V2100ClipTests.CancelAtEachStep),
+    ("2.1.0 clip: relay refuses other hosts, wrong tokens and other methods; expiry; closes", V2100ClipTests.RelayRules),
+    ("2.1.0 captions: style ranges, looks, saved styles, subtitle choice checks", V2100CaptionTests.StyleRules),
+    ("2.1.0 captions: cues read, shifted to the clip start and cut", V2100CaptionTests.CuesAndShift),
+    ("2.1.0 captions: the ASS script for every control", V2100CaptionTests.AssForEveryControl),
+    ("2.1.0 captions: centre default, snap to the centre lines, never outside", V2100CaptionTests.PlacementAndSnap),
+    ("2.1.0 captions: rendered centred with every bundled font, Latin and Arabic", V2100CaptionTests.RenderCenteredWithEveryFont),
+    ("2.1.0 captions: text stays inside the crop frame", V2100CaptionTests.InsideTheCropFrame),
+    ("2.1.0 captions: box, outline, shadow, spacing, wrap and colour render", V2100CaptionTests.BoxShadowAndOutlineRender),
+    ("2.1.0 captions: Arabic burned export frame", V2100CaptionTests.ArabicBurnedExportFrame),
+    ("2.1.0 captions: burned export shifts times, forces Exact, centred", V2100CaptionTests.BurnedExportShiftsTimesAndForcesExact),
+    ("2.1.0 captions: window picture matches the exported frame", V2100CaptionTests.PreviewMatchesExport),
+    ("2.1.0 captions: kept track in MP4 and MKV", V2100CaptionTests.SoftTrackInMp4AndMkv),
+    ("2.1.0 subtitles: track list build, sort, dedupe, odd codes", V2100SubtitleTests.TrackListBuild),
+    ("2.1.0 subtitles: default language rules", V2100SubtitleTests.DefaultLanguageRules),
+    ("2.1.0 subtitles: handoff field validated and dropped, VTT, subtitles only", V2100SubtitleTests.HandoffFieldIsValidatedAndDropped),
+    ("2.1.0 subtitles: lookup cache, single run and time limit", V2100SubtitleTests.LookupCacheAndTimeout),
+    ("2.1.0 clip: filmstrip frames, local and remote", V2100ClipTests.FilmstripFrames),
+    ("2.1.0 clip: handles, typed times, preview range, crop frame and keyframes", V2100ClipTests.WindowRules),
+    ("2.1.0 clip: the helper's answer is read safely", V2100ClipTests.HelperAnswerParsing),
+    ("2.1.0 clip: a download job makes the clip, names it with the range, fails plainly", () => V2100ClipTests.DownloadJobMakesTheClip(Paths())),
+    ("2.1.0 change link: same file resumes on the old parts, history survives a restart", () => V2100Tests.ChangeLinkSameFileResumes(Paths())),
+    ("2.1.0 change link: switching back to an earlier address", () => V2100Tests.ChangeLinkSwitchBack(Paths())),
+    ("2.1.0 change link: different size, no ranges, bad or same address are refused and nothing is touched", () => V2100Tests.ChangeLinkRefusesSizeAndRanges(Paths())),
+    ("2.1.0 change link: wrong content is caught by the parts or a checksum and warned about otherwise", () => V2100Tests.ChangeLinkWrongContent(Paths())),
+    ("2.1.0 change link: confirmation and the file name warning", () => V2100Tests.ChangeLinkConfirmAndNameWarning(Paths())),
+    ("2.1.0 change link: a running download goes on from the new address", () => V2100Tests.ChangeLinkWhileRunning(Paths())),
+    ("2.1.0 change link: a finished download is refused", () => V2100Tests.ChangeLinkKindsAndEmpty(Paths())),
+    ("2.1.0 checksum text: every accepted form and every refusal", () => { V2100S3Tests.ChecksumTextForms(); return Task.CompletedTask; }),
+    ("2.1.0 checksum: OK after Processing with a live progress line on a large file", () => V2100S3Tests.ChecksumOkWithLiveProgress(Paths())),
+    ("2.1.0 checksum: no effect on the download and none without a pasted value", () => V2100S3Tests.ChecksumNoEffectOnDownload(Paths())),
+    ("2.1.0 checksum: a mismatch keeps the file, keep and ignore are remembered", () => V2100S3Tests.ChecksumMismatchKeepsFile(Paths())),
+    ("2.1.0 checksum: download again never deletes the first copy", () => V2100S3Tests.ChecksumDownloadAgain(Paths())),
+    ("2.1.0 checksum: set, change and clear from the properties of a finished download", () => V2100S3Tests.ChecksumFromProperties(Paths())),
+    ("2.1.0 checksum: the check restarts after a restart and stops when the entry is removed", () => V2100S3Tests.ChecksumSurvivesRestartAndRemove(Paths())),
+    ("2.1.0 ftp address: strict checks, percent-decoding, TLS ports, no password in the shown address", () => { V2100S3Tests.FtpAddressRules(); return Task.CompletedTask; }),
+    ("2.1.0 ftp: anonymous download with size and date", () => V2100S3Tests.FtpAnonymousDownload(Paths())),
+    ("2.1.0 ftp: several connections with REST offsets", () => V2100S3Tests.FtpSeveralConnections(Paths())),
+    ("2.1.0 ftp: pause and resume with REST and the overlap check", () => V2100S3Tests.FtpPauseResumeWithRest(Paths())),
+    ("2.1.0 ftp: a flipped byte in the overlap re-fetches that part", () => V2100S3Tests.FtpFlippedByteIsRefetched(Paths())),
+    ("2.1.0 ftp: a server without REST uses one connection and starts clean", () => V2100S3Tests.FtpServerWithoutRest(Paths())),
+    ("2.1.0 ftp: a server without SIZE", () => V2100S3Tests.FtpServerWithoutSize(Paths())),
+    ("2.1.0 ftp: a stalled server is waited out, then fails plainly with the parts kept", () => V2100S3Tests.FtpStallRecoversAndFails(Paths())),
+    ("2.1.0 ftp: login from the link, password kept out of every text and file", () => V2100S3Tests.FtpLoginFromLinkAndNeverLogged(Paths())),
+    ("2.1.0 ftp: a refused login fails plainly without a retry or the password", () => V2100S3Tests.FtpWrongLoginFailsPlainly(Paths())),
+    ("2.1.0 ftp: command injection through user, password or path is refused", () => V2100S3Tests.FtpInjectionIsRefused(Paths())),
+    ("2.1.0 ftp: missing file, link check with size and date, silent server", () => V2100S3Tests.FtpNotFoundAndBusy(Paths())),
+    ("2.1.0 ftp: a connection limit steps the connections down", () => V2100S3Tests.FtpConnectionLimitStepsDown(Paths())),
+    ("2.1.0 ftp: a changed file date asks before starting over", () => V2100S3Tests.FtpChangedFileAsksBeforeRestart(Paths())),
+    ("2.1.0 ftp: PASV fallback ignores the address the server names", () => V2100S3Tests.FtpIgnoresPassiveAddress(Paths())),
+    ("2.1.0 ftps: explicit TLS on the control and data connections, untrusted certificate refused", () => V2100S3Tests.FtpExplicitTls(Paths())),
+    ("2.1.0 ftps: implicit TLS on port 990", () => V2100S3Tests.FtpImplicitTls(Paths())),
+    ("2.1.0 ftp with a pasted checksum", () => V2100S3Tests.FtpWithPastedChecksum(Paths())),
+    ("2.1.0 ftp: job and password survive a restart", () => V2100S3Tests.FtpRestartKeepsJobAndPartsAreSafe(Paths())),
+    ("2.1.0 dates: CompletedAt and StartedAt are stamped, saved and restored", () => V2100DatesTests.CompletedAtIsStampedSavedAndRestored(Paths())),
+    ("2.1.0 dates: unfinished and failed jobs have no finish time, a retry stamps it", () => V2100DatesTests.UnfinishedJobsHaveNoFinishTime(Paths())),
+    ("2.1.0 dates: old queue files load, finished jobs take the file's time, a missing file leaves it empty", () => V2100DatesTests.OldQueueFilesLoad(Paths())),
+    ("2.1.0 pair: one job, real ffmpeg join has both streams and the right length, halves deleted after the join", () => V2100PairTests.JoinHasBothStreams(Paths())),
+    ("2.1.0 pair: pause and restart in the picture, sound and join stages, the finished half is not fetched twice", () => V2100PairTests.PauseAndRestartAtEachStage(Paths())),
+    ("2.1.0 pair: a failed sound half keeps the picture half and a retry fetches only the sound", () => V2100PairTests.FailedSoundKeepsTheVideoHalf(Paths())),
+    ("2.1.0 pair: a failed picture half fails plainly and retries", () => V2100PairTests.FailedPictureThenRetry(Paths())),
+    ("2.1.0 pair: a failed join keeps both halves and a retry runs only the join", () => V2100PairTests.FailedJoinKeepsBothHalvesAndRetries(Paths())),
+    ("2.1.0 pair: cancel during the join keeps both halves", () => V2100PairTests.CancelDuringJoin(Paths())),
+    ("2.1.0 pair: a silent half fails plainly and recovers", () => V2100PairTests.StallOnAHalf(Paths())),
+    ("2.1.0 pair: remove, redownload, change link and mirrors", () => V2100PairTests.RemoveStartOverAndRefusals(Paths())),
+    ("2.1.0 follow: the face model is the pinned one and a tampered file is refused", () => V2100FollowTests.ModelIsTheBundledOneAndTamperingIsRefused()),
+    ("2.1.0 follow: texture and noise are not a face, a face survives compression", () => V2100FollowTests.TextureIsNotAFace()),
+    ("2.1.0 follow: smoothing holds, eases and limits speed; keyframes are bounded", () => V2100FollowTests.SmoothingHoldsEasesAndLimitsSpeed()),
+    ("2.1.0 follow: face and movement detectors behave", () => V2100FollowTests.DetectorsBehave()),
+    ("2.1.0 follow: nothing in the follow code reaches the network", () => V2100FollowTests.NothingLeavesThisComputer()),
+    ("2.1.0 follow: a moving face is followed with real video, work folder cleaned", () => V2100FollowTests.FollowsAMovingFace()),
+    ("2.1.0 follow: no face falls back to movement, an empty or cut picture gives nothing", () => V2100FollowTests.NoFaceFallsBackToMovement()),
+    ("2.1.0 follow: keyframes are editable and exported like manual ones", () => V2100FollowTests.KeyframesAreEditableAndExportedLikeManualOnes()),
+    ("2.1.0 follow: cancel stops at once and cleans", () => V2100FollowTests.CancelStopsAndCleans()),
+    ("2.1.0 follow: a long part is capped at 480 pictures", () => V2100FollowTests.LongPartsAreCapped()),
     ("parallel validated ranges and exact SHA-256", Ranges),
     ("no-range streaming and request headers", Streaming),
     ("chunked unknown-length streaming and empty file", UnknownAndEmpty),
@@ -298,7 +405,7 @@ async Task PauseResume()
     using var server = new FixtureServer(); using var manager = Manager(Paths());
     var j = await manager.AddScheduledAsync(new(server.BaseUrl + "/range"), DateTimeOffset.UtcNow.AddHours(1));
     manager.SetSpeedLimit(j.Id, 400000); manager.Schedule(j.Id, DateTimeOffset.UtcNow);
-    await Wait(() => Job(manager, j.Id).DownloadedBytes >= 65536, "No download progress");
+    await Wait(() => Job(manager, j.Id).DownloadedBytes >= 200000, "No download progress");
     manager.Pause(j.Id); await Task.Delay(250);
     var paused = Job(manager, j.Id); var before = server.Ranges.Count;
     Check(paused.Status == "Paused" && paused.DownloadedBytes < paused.TotalBytes, "Pause failed");
@@ -334,6 +441,10 @@ async Task ChangedValidator()
     manager.SetSpeedLimit(j.Id, 400000); manager.Schedule(j.Id, DateTimeOffset.UtcNow);
     await Wait(() => Job(manager, j.Id).DownloadedBytes >= 65536, "No progress"); manager.Pause(j.Id); await Task.Delay(250);
     Volatile.Write(ref server.Version, 2); manager.SetSpeedLimit(j.Id, null); manager.Resume(j.Id);
+    // 2.1.0: another file than the saved parts belong to is never swapped in silently: the job stops and asks; the user agrees with StartOver
+    await Wait(() => Job(manager, j.Id).Status is "Failed" or "Completed", "No end after the change");
+    Check(Job(manager, j.Id).Status == "Failed" && Job(manager, j.Id).ErrorCode == DownloadManager.FileChangedCode, "A changed validator asks first: " + Job(manager, j.Id).Status);
+    manager.StartOver(j.Id);
     Exact(await Complete(manager, j.Id), server.Replacement);
 }
 async Task BadRanges()
@@ -461,7 +572,7 @@ async Task RangeRetry()
 {
     using var server = new FixtureServer(); using var manager = Manager(Paths(), retry: 1);
     var j = await manager.AddAsync(new(server.BaseUrl + "/range-retry")); Exact(await Complete(manager, j.Id), server.Payload);
-    Check(server.Ranges.Any(r => r.Path == "/range-retry" && r.Start > 0 && r.Start % (server.Payload.LongLength / 4) != 0), "Retry did not preserve validated partial ranges");
+    Check(server.Ranges.Any(r => r.Path == "/range-retry" && r.Start > 0), "Retry did not keep the validated parts"); // 2.1.0: a resume inside a part starts up to 64 KB early, bounded by the part start
     Check(server.Requests("/range-retry") <= 10, "Range retries unbounded");
 }
 async Task LiveSpeedChange()

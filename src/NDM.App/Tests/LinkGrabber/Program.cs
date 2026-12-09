@@ -99,7 +99,7 @@ internal sealed class FakeTorrents : ITorrentFeature
     public Task<(int Deleted, int Failed)> RemoveAsync(string torrentId, bool deleteFiles) => Task.FromResult((0, 0));
     public IReadOnlyList<string> CompletedIds() => Array.Empty<string>();
     public Task<(int Changed, int Skipped, int Failed)> ChangeAllAsync(bool resume) => Task.FromResult((0, 0, 0));
-    public Task AddMagnetFromAddDialogAsync(string magnet) => Task.CompletedTask;
+    public Task AddMagnetFromAddDialogAsync(string magnet, string? folder = null) => Task.CompletedTask;
     public Task AddMagnetAsync(string magnet) => Task.CompletedTask;
     public Task AddTorrentPathAsync(string path) { Added.Add(path); return Task.CompletedTask; }
     public Task PickTorrentFileAsync() => Task.CompletedTask;
@@ -212,7 +212,7 @@ internal static class GrabberTests
         Check(Urls("http://a.example/x. http://a.example/y! http://a.example/z? 'http://a.example/q' \"http://a.example/r\"").Length == 5, "Trailing full stops, exclamation marks, question marks and quotes are dropped");
         Check(Urls("http://[2001:db8::1]:8080/file.bin and http://[::1]/x").SequenceEqual(new[] { "http://[2001:db8::1]:8080/file.bin", "http://[::1]/x" }), "IPv6 hosts are kept whole");
         Check(Urls("http://a.example/x\nhttp://a.example/x\nHTTP://A.EXAMPLE/x\nhttp://a.example/x#frag").Length == 1 && LinkParser.Parse("http://a.example/x http://a.example/x").Duplicates == 1, "Repeats, upper-case spellings and #fragments count as one link");
-        var res = LinkParser.Parse("ftp://a.example/f magnet:?xt=urn:btih:abc javascript:alert(1) file:///c:/x data:text/plain,hi mailto:a@b.c https://ok.example/f");
+        var res = LinkParser.Parse("sftp://a.example/f magnet:?xt=urn:btih:abc javascript:alert(1) file:///c:/x data:text/plain,hi mailto:a@b.c https://ok.example/f");
         Check(res.Links.Count == 1 && res.Links[0].Url == "https://ok.example/f" && res.Ignored >= 5, "Only http and https links are kept, other schemes are counted as ignored");
         Check(Urls("https://user:pass@host.example/f http://:80/x http:///x https://").Length == 0, "Links with credentials, no host or nothing after the scheme are ignored");
         Check(Urls("http://a.example/x,http://b.example/y;http://c.example/z").Length == 3, "Links glued together with commas or semicolons are separated");
@@ -247,7 +247,7 @@ internal static class GrabberTests
         // an existing job makes its link a duplicate
         Wait(manager.AddPausedAsync(new DownloadRequest(server.BaseUrl + "/ok/1.bin")));
         var logic = new LinkGrabberLogic(manager, settings);
-        var summary = logic.Load($"{server.BaseUrl}/ok/1.bin\n{server.BaseUrl}/ok/2.bin\n{server.BaseUrl}/ok/2.bin\nftp://x.example/a\nhttps://www.youtube.com/watch?v=abc\n{server.BaseUrl}/cd");
+        var summary = logic.Load($"{server.BaseUrl}/ok/1.bin\n{server.BaseUrl}/ok/2.bin\n{server.BaseUrl}/ok/2.bin\nsftp://x.example/a\nhttps://www.youtube.com/watch?v=abc\n{server.BaseUrl}/cd");
         Check(logic.Entries.Count == 4 && summary.Added == 4 && summary.Duplicates == 1 && summary.Ignored >= 1 && summary.AlreadyQueued == 1, "Load adds rows and counts repeats, ignored text and links already in the queue");
         Check(logic.Entries[0].State == LinkState.Duplicate && !logic.Entries[0].Selected && logic.Entries[1].Selected && logic.Entries[2].State == LinkState.Unsupported && !logic.Entries[2].Selected, "A queued link starts unticked, a YouTube link is not offered");
         Check(logic.Entries[1].Name == "2.bin" && logic.Entries[1].Host == "127.0.0.1" && logic.Entries[1].Extension == "bin", "Rows show the guessed name, the site and the extension");

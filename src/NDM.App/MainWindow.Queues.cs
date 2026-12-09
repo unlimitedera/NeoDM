@@ -20,7 +20,19 @@ public partial class MainWindow
     private const int MaxQueueChildren = 100;
     private readonly Dictionary<string, NavTreeItem> _queueItems = new();
     private readonly Dictionary<string, ListBoxItem> _queueChildItems = new();
-    private readonly Dictionary<string, bool> _queueCollapsed = new();
+    private readonly Dictionary<string, int> _queueNumbers = new();
+    private readonly Dictionary<string, DownloadTabsWindow> _queueWindows = new();
+    /// <summary>2.1.0: whether the node of a queue shows its downloads. The person's choice is remembered per queue; without one the node is open (so a queue with running downloads is always open until the person closes it).</summary>
+    public bool IsQueueOpen(string id) => !_settings.QueueNodesOpen.TryGetValue(id, out var open) || open;
+    private void SetQueueOpen(string id, bool open)
+    {
+        _settings.QueueNodesOpen ??= new();
+        if (_settings.QueueNodesOpen.TryGetValue(id, out var current) && current == open) return;
+        _settings.QueueNodesOpen[id] = open;
+        try { _saveSettings(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+    /// <summary>Opens or closes the node of a queue as if its arrow was clicked (tests and keyboard).</summary>
+    public void SetQueueNodeOpen(string id, bool open) { if (_queueItems.TryGetValue(id, out var node)) node.IsExpanded = open; }
     private string _queueSignature = "";
     /// <summary>1.16.0: whether the Queues section shows its queues. The user's choice is remembered; without one it is open when more than one queue exists.</summary>
     public bool QueuesExpanded => _settings.QueuesSectionExpanded ?? _manager.Queues.Count > 1;
@@ -88,7 +100,7 @@ public partial class MainWindow
         var sb = new System.Text.StringBuilder(QueuesExpanded ? "open;" : "closed;");
         foreach (var q in queues)
         {
-            bool open = !_queueCollapsed.GetValueOrDefault(q.Id);
+            bool open = IsQueueOpen(q.Id);
             sb.Append(q.Id).Append('\t').Append(QueueName(q)).Append('\t').Append(open).Append('\t').Append(ScheduleLine(q)).Append('\t').Append(_manager.IsQueueHeld(q.Id));
             if (open) foreach (var id in _manager.OrderOf(q.Id).Take(MaxQueueChildren)) sb.Append('\t').Append(id);
             sb.Append('\n');
@@ -150,16 +162,19 @@ public partial class MainWindow
         count.SetValue(DockPanel.DockProperty, Dock.Right);
         var panel = new DockPanel { LastChildFill = true };
         var stack = new StackPanel { Orientation = Orientation.Vertical };
-        stack.Children.Add(name); stack.Children.Add(clock);
+        var summary = new TextBlock { FontSize = 11, Tag = "summary", VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) };
+        if (TryFindResource("Muted") is Style mutedSummary) summary.Style = mutedSummary;
+        stack.Children.Add(name); stack.Children.Add(summary); stack.Children.Add(clock);
         panel.Children.Add(count); panel.Children.Add(stack);
-        var item = new NavTreeItem { Tag = QueueFilterPrefix + q.Id, Content = panel, Padding = new Thickness(6, 7, 8, 7), Margin = new Thickness(0, 0, 0, 2), IsExpanded = !_queueCollapsed.GetValueOrDefault(q.Id), AllowDrop = true };
+        var item = new NavTreeItem { Tag = QueueFilterPrefix + q.Id, Content = panel, Padding = new Thickness(6, 7, 8, 7), Margin = new Thickness(0, 0, 0, 2), IsExpanded = IsQueueOpen(q.Id), AllowDrop = true };
         NavIcon.SetData(item, TryFindResource("IconQueued") as Geometry);
         NavIcon.SetIndent(item, new Thickness(8, 0, 0, 0));
         AutomationProperties.SetItemType(item, "queue");
-        item.Expanded += (_, expanded) => { if (_closed || _rebuildingNav) return; _queueCollapsed[q.Id] = !expanded; RebuildQueueItems(true); };
+        item.Expanded += (_, expanded) => { if (_closed || _rebuildingNav) return; SetQueueOpen(q.Id, expanded); RebuildQueueItems(true); };
+        item.Loaded += (_, _) => { if (item.Template?.FindName("Chevron", item) is FrameworkElement chevron) chevron.ToolTip = Loc.T(item.IsExpanded ? "queue.tip.collapse" : "queue.tip.expand"); };
         item.ContextMenuOpening += (_, e) => { item.ContextMenu = BuildQueueMenu(q.Id); };
         item.ContextMenu = BuildQueueMenu(q.Id);
-        item.MouseDoubleClick += (_, e) => { if (e.OriginalSource is DependencyObject d && ItemUnder(d) == item && !IsChevron(e.OriginalSource)) { EditQueue(q.Id); e.Handled = true; } };
+        item.MouseDoubleClick += (_, e) => { if (e.OriginalSource is DependencyObject d && ItemUnder(d) == item && !IsChevron(e.OriginalSource)) { OpenQueueWindow(q.Id); e.Handled = true; } };
         return item;
     }
     private static bool IsChevron(object source) { for (var d = source as DependencyObject; d is not null; d = VisualTreeHelper.GetParent(d)) if (d is System.Windows.Controls.Primitives.ToggleButton || d is System.Windows.Shapes.Path p && p.Name == "Chevron") return true; return false; }
@@ -187,6 +202,7 @@ public partial class MainWindow
     private void UpdateQueueDynamic(IReadOnlyList<DownloadQueue> queues)
     {
         var byId = Rows.Where(r => !r.IsTorrent).ToDictionary(r => r.Id);
+        _queueNumbers.Clear(); foreach (var q in queues) { int n = 0; foreach (var jobId in _manager.OrderOf(q.Id)) _queueNumbers[jobId] = ++n; }
         var counts = Rows.Where(r => !r.IsTorrent).GroupBy(r => r.QueueId).ToDictionary(g => g.Key, g => g.Count());
         foreach (var q in queues)
         {
@@ -197,6 +213,9 @@ public partial class MainWindow
             var line = ScheduleLine(q);
             bool held = q.Hold; // 2.0.0: a held queue shows a pause mark and the word Paused
             var shown = (held ? "\u23F8 " + Loc.T("queue.paused") : "") + (held && line.Length > 0 ? "  " : "") + (line.Length > 0 ? "\u23F0 " + line : "");
+            var sumText = p.Children.OfType<StackPanel>().SelectMany(s => s.Children.OfType<TextBlock>()).FirstOrDefault(t => t.Tag as string == "summary");
+            var sum = QueueSummary.Of(Rows.Where(r => !r.IsTorrent && r.QueueId == q.Id).OrderBy(r => _queueNumbers.GetValueOrDefault(r.Id, int.MaxValue)).Select(r => new QueueSummary.Item(r.Status, r.TotalBytes, r.DownloadedBytes, r.TotalBytesEstimated)), q.Hold);
+            if (sumText is not null) { sumText.Text = sum.ShortText(); sumText.Visibility = sum.IsEmpty ? Visibility.Collapsed : Visibility.Visible; sumText.ToolTip = sum.IsEmpty ? null : sum.FullText(); }
             if (clock is not null) { clock.Text = shown; clock.Visibility = shown.Length > 0 ? Visibility.Visible : Visibility.Collapsed; }
             if (held) line = (line.Length > 0 ? Loc.T("queue.paused") + ", " + line : Loc.T("queue.paused"));
             AutomationProperties.SetName(node, Loc.T("queue.a11y.item", QueueName(q), n) + (line.Length > 0 ? ", " + line : "") + ", " + Loc.T(node.IsExpanded ? "nav.state.expanded" : "nav.state.collapsed"));
@@ -207,12 +226,67 @@ public partial class MainWindow
             foreach (var e in p.Children)
                 switch (e)
                 {
-                    case TextBlock { Tag: "name" } t: t.Text = row.FileName; break;
+                    case TextBlock { Tag: "name" } t: t.Text = Loc.T("queue.tab.numbered", _queueNumbers.GetValueOrDefault(jobId, 0), row.FileName); break;
                     case TextBlock { Tag: "pct" } t: t.Text = row.Status is "Downloading" or "Processing" ? Math.Round(row.Progress).ToString(CultureInfo.CurrentCulture) + "%" : row.Status == "Queued" ? Loc.T("queue.waiting") : ""; break;
                     case System.Windows.Shapes.Ellipse d: d.Fill = (Brush)FindResource(StatusBrushKey(row.Status)); break;
                 }
             AutomationProperties.SetName(item, row.FileName + ", " + Loc.Status(row.Status));
         }
+    }
+
+    // ---------- 2.1.0: the queue window ----------
+    public DownloadTabsWindow? QueueWindow(string queueId) => _queueWindows.GetValueOrDefault(queueId);
+
+    /// <summary>Double-click on a queue: one tabbed window with the queue's downloads (one tab each, in run order, with the queue summary above). It works whatever the global "Show downloads as tabs" option says;
+    /// a second double-click brings the window that is already open to the front.</summary>
+    public DownloadTabsWindow? OpenQueueWindow(string queueId)
+    {
+        if (_closed) return null;
+        if (_queueWindows.TryGetValue(queueId, out var open))
+        {
+            if (open.WindowState == WindowState.Minimized) open.WindowState = WindowState.Normal;
+            if (!open.IsVisible) open.Show();
+            WindowActivation.BringToFront(open);
+            return open;
+        }
+        if (_manager.Queues.All(q => q.Id != queueId)) return null;
+        if (_manager.OrderOf(queueId).Count == 0) { Notice.Text = Loc.T("queue.window.empty"); return null; }
+        var window = new DownloadTabsWindow(_manager, JobCompletion, _settings, _saveSettings) { Owner = null };
+        window.ConfigureView = ConfigureTabsView;
+        window.AddRequested += () => _ = ShowAddAsync();
+        window.Closed += (_, _) => { if (_queueWindows.TryGetValue(queueId, out var current) && ReferenceEquals(current, window)) _queueWindows.Remove(queueId); };
+        _queueWindows[queueId] = window;
+        window.BindQueue(queueId, () => _manager.Queues.FirstOrDefault(q => q.Id == queueId) is { } q ? QueueName(q) : queueId);
+        TrayWindows.Add(window, TrayWindowKind.Progress, () => window.Summary, () => window.AllComplete);
+        window.Show(); window.Activate();
+        return window;
+    }
+
+    private void ConfigureTabsView(DownloadProgressView view) { view.DownloadAsStream = DownloadAsStreamAsync; view.OpenInNeoBrowser = OpenNeoBrowser; view.RefreshLinkAsync = RefreshLinkAsync; }
+
+    /// <summary>Right and Left on a queue node open and close it; Right on an open node goes to its first download, Left on a download goes up to its queue (the keys swap in right-to-left).</summary>
+    private bool HandleQueueTreeKey(ListBoxItem? current, bool expandKey)
+    {
+        if (current?.Tag is not string tag) return false;
+        if (tag.StartsWith(QueueFilterPrefix, StringComparison.Ordinal) && current is NavTreeItem node)
+        {
+            var id = tag[QueueFilterPrefix.Length..];
+            if (expandKey && !node.IsExpanded) { node.IsExpanded = true; return true; }
+            if (expandKey && node.IsExpanded)
+            {
+                var first = _manager.OrderOf(id).FirstOrDefault(); if (first is null || !_queueChildItems.TryGetValue(first, out var child)) return false;
+                Navigation.SelectedItem = child; child.Focus(); return true;
+            }
+            if (!expandKey && node.IsExpanded) { node.IsExpanded = false; return true; }
+            return false;
+        }
+        if (tag.StartsWith(QueueChildPrefix, StringComparison.Ordinal) && !expandKey)
+        {
+            var parent = tag[QueueChildPrefix.Length..].Split(':')[0];
+            if (!_queueItems.TryGetValue(parent, out var owner)) return false;
+            Navigation.SelectedItem = owner; owner.Focus(); return true;
+        }
+        return false;
     }
 
     // ---------- filter ----------
@@ -345,6 +419,8 @@ public partial class MainWindow
         MenuItem Item(string key, Action act, bool enabled = true) { var m = new MenuItem { Header = Loc.T(key), IsEnabled = enabled }; m.Click += (_, _) => act(); menu.Items.Add(m); return m; }
         var queues = _manager.Queues; int i = queues.ToList().FindIndex(x => x.Id == id);
         var held = _manager.IsQueueHeld(id);
+        Item("queue.menu.open_window", () => OpenQueueWindow(id));
+        menu.Items.Add(new Separator());
         Item("queue.menu.start", () => { _manager.OpenQueue(id); Refresh(true); });
         Item("queue.menu.stop", () => { _manager.StopQueue(id); Refresh(true); });
         menu.Items.Add(new Separator());

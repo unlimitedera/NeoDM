@@ -473,6 +473,12 @@
   "vb_cant_save": {
     "message": "Impossible d’enregistrer cette vidéo"
   },
+  "vb_debug_copied": {
+    "message": "Infos de débogage copiées"
+  },
+  "vb_debug_failed": {
+    "message": "Impossible de copier les infos de débogage"
+  },
   "vb_choose": {
     "message": "Télécharger ($COUNT$)",
     "placeholders": {
@@ -485,16 +491,16 @@
     "message": "Vidéo + audio"
   },
   "vb_pair_short": {
-    "message": "2 fichiers"
+    "message": "2 téléchargements"
   },
   "vb_pair_note": {
-    "message": "Enregistré en deux fichiers (vidéo seule et audio seul). Leur fusion arrivera dans une version ultérieure."
+    "message": "Deux téléchargements l’un après l’autre : d’abord la vidéo sans son, puis le son. NeoDM ne les assemble pas encore."
   },
   "vb_guess": {
     "message": "pourrait être cette vidéo"
   },
   "vb_sent_pair": {
-    "message": "Vidéo et audio envoyés en deux fichiers"
+    "message": "Vidéo envoyée, le son suit (deux téléchargements)"
   },
   "vb_stream_disabled": {
     "message": "NeoDM ne peut pas enregistrer ce flux"
@@ -627,5 +633,62 @@
   },
   "subs_hint_dismiss": {
     "message": "Masquer cette note"
+  },
+  "ytsub_options": {
+    "message": "Options de sous-titres"
+  },
+  "ytsub_tab_whole": {
+    "message": "Vidéo entière"
+  },
+  "ytsub_tab_with": {
+    "message": "Avec sous-titres"
+  },
+  "ytsub_tab_only": {
+    "message": "Sous-titres seuls"
+  },
+  "ytsub_whole_note": {
+    "message": "NeoDM ouvre la vidéo et vous y choisissez la qualité."
+  },
+  "ytsub_language": {
+    "message": "Langue"
+  },
+  "ytsub_format": {
+    "message": "Format du fichier"
+  },
+  "ytsub_loading": {
+    "message": "Récupération des langues..."
+  },
+  "ytsub_none": {
+    "message": "Cette vidéo n'a pas de sous-titres."
+  },
+  "ytsub_unavailable": {
+    "message": "Choisissez la langue dans NeoDM après l'envoi"
+  },
+  "ytsub_auto": {
+    "message": "auto"
+  },
+  "ytsub_with_note": {
+    "message": "Les sous-titres sont ajoutés à la vidéo."
+  },
+  "ytsub_only_note": {
+    "message": "Enregistre seulement le fichier de sous-titres."
+  },
+  "vb_fb_unfound": {
+    "message": "Cette vidéo n’a pas encore été trouvée. Laissez-la jouer quelques secondes puis appuyez à nouveau."
+  },
+  "vb_fb_unfound_debug": {
+    "message": "Cette vidéo n’a pas encore été trouvée. Laissez-la jouer quelques secondes puis appuyez à nouveau. Maintenez Maj et appuyez pour copier les infos de débogage."
+  },
+  "vb_fb_retry": {
+    "message": "Réessayer"
+  },
+  "vb_pair_short_one": {
+    "message": "1 fichier avec le son"
+  },
+  "vb_pair_note_one": {
+    "message": "Un seul téléchargement : NeoDM récupère la vidéo et son son, puis les réunit en un fichier."
+  },
+  "vb_sent_pair_one": {
+    "message": "Envoyé : vidéo avec le son, un fichier"
   }
 }

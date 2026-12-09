@@ -49,6 +49,7 @@ async function run(label, extensionDir, site, keep) {
     const id = (await call('Extensions.loadUnpacked', { path: extensionDir })).id;
     const sw = await wait(async () => (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url === `chrome-extension://${id}/background.js`), 'service worker');
     const worker = await attach(sw.targetId);
+    await require('./helpers/ext-safety.cjs').guardWorker(e => evaluate(worker, e), id);
     await wait(() => evaluate(worker, 'typeof chrome !== "undefined" && !!chrome.runtime && !!chrome.storage').catch(() => false), 'worker ready');
     // the native port records what the real extension would send; it answers like an app that accepted the download
     await evaluate(worker, `(() => { globalThis.__sent = []; globalThis.__cache = []; chrome.webRequest.onResponseStarted.addListener(d => { if (/\\.vtt(\\?|$)/.test(d.url)) __cache.push({ url: d.url, fromCache: d.fromCache, tabId: d.tabId }); }, { urls: ['<all_urls>'] });

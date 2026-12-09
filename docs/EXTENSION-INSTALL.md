@@ -18,7 +18,7 @@ If the store copy is older than NeoDM, NeoDM tells you once a day at most, with 
 
 ## Firefox
 
-NeoDM has a Firefox version of the extension. It does the same things: the ribbon and the corner button on videos, the YouTube hand-off, subtitles and streams, Refresh link, and the version check. Its version is always the NeoDM version (2.0.0).
+NeoDM has a Firefox version of the extension. It does the same things: the ribbon and the corner button on videos, the YouTube hand-off, subtitles and streams, Refresh link, and the version check. Its version is always the NeoDM version (2.1.0).
 
 1. Install or update NeoDM with its setup program. The setup connects NeoDM to Firefox, and NeoDM repairs the connection by itself if it is ever lost.
 2. Open the NeoDM page on Firefox Add-ons and click **Add to Firefox**. Accept the permission list. Firefox keeps the add-on up to date.
@@ -81,7 +81,7 @@ With the installer the folder is `C:\Program Files\NeoDM\extension\unpacked` (or
 
 ![The folder picker with the extension folder chosen](images/extension-guide/step-folder-picker.png)
 
-### Step 4. Check that NeoDM Integration shows version 2.0.0 and is switched on.
+### Step 4. Check that NeoDM Integration shows version 2.1.0 and is switched on.
 
 The manually loaded package is labeled "manually loaded" and can send a supported YouTube video page to the desktop quality dialog. The separately built store package is labeled "store" and excludes that action. These are build-time variants, not a setting. See [variant details](YOUTUBE.md). Reload a manual installation by removing the old copy and using Load unpacked on the new folder.
 

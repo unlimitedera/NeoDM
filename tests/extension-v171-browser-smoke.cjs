@@ -53,6 +53,7 @@ function unpackZip(zip, directory) {
     const id = (await call('Extensions.loadUnpacked', { path: manualDir })).id;
     const sw = await wait(async () => (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url === `chrome-extension://${id}/background.js`));
     const worker = await attach(sw.targetId);
+    await require('./helpers/ext-safety.cjs').guardWorker(e => evaluate(worker, e), id);
     await evaluate(worker, `(() => {
       globalThis.__native = []; globalThis.__ports = []; globalThis.__cookieReads = 0; globalThis.__mode = 'hold';
       chrome.cookies.getAll = async () => { __cookieReads++; throw Error('handoff must not read cookies'); };
@@ -142,6 +143,7 @@ function unpackZip(zip, directory) {
     const storeId = (await call('Extensions.loadUnpacked', { path: storeDir })).id;
     const storeWorkerTarget = await wait(async () => (await call('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url === `chrome-extension://${storeId}/background.js`));
     const storeWorker = await attach(storeWorkerTarget.targetId);
+    await require('./helpers/ext-safety.cjs').guardWorker(e => evaluate(storeWorker, e), storeId);
     await evaluate(storeWorker, `globalThis.__storeCalls = []; native = async r => { __storeCalls.push(r); return r.action === 'ping' ? { ok: true, youtube: true } : r.action === 'browser-sites' ? { ok: true, sites: [] } : { ok: true, id: 'store-fixture' }; }`);
     await call('Target.activateTarget', { targetId: page });
     const storePopupTarget = (await call('Target.createTarget', { url: `chrome-extension://${storeId}/popup.html`, background: true })).targetId;

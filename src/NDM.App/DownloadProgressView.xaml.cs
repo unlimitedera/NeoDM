@@ -203,7 +203,7 @@ public partial class DownloadProgressView : UserControl
         UpdateMotion();
         bool changed = Row.Update(job); FillQueues(job);
         TitleChanged?.Invoke(Row.FileName);
-        UrlText.Text = Row.Url; UrlText.ToolTip = Row.Url;
+        UrlText.Text = Row.Url; UrlText.ToolTip = Row.Url; ChangeLinkButton.Visibility = Row.CanChangeLink ? Visibility.Visible : Visibility.Collapsed;
         if (SaveToText.Text != Row.FilePath) SaveToText.Text = Row.FilePath;
         ChangeLocationButton.IsEnabled = !Row.IsTorrent;
         ChangeLocationButton.ToolTip = Row.IsTorrent ? Loc.T("progress.tip.torrent_location") : null;
@@ -214,6 +214,8 @@ public partial class DownloadProgressView : UserControl
             "Failed" => Loc.Status("Failed") + (string.IsNullOrWhiteSpace(Row.Error) ? "" : ": " + (Row.ErrorIsLocalized ? Row.Error : ErrorMessages.OneLine(Row.Error))),
             _ => Row.StatusText
         };
+        if (Row.PairStageText is { } pairStage) StatusText.Text += "  \u00b7  " + pairStage; // 2.1.0: which half of a video + sound pair is running
+        PairNoteText.Text = Row.PairNote ?? ""; PairNoteText.Visibility = Row.PairNote is null ? Visibility.Collapsed : Visibility.Visible;
         ResumeText.Text = Row.IsStream ? Loc.T("progress.yes") : Row.ResumeSupported switch { true => Loc.T("progress.yes"), false => Loc.T("progress.no"), _ => Loc.T("progress.unknown") };
         RefreshServer(); RefreshMirrors();
         RefreshDisk();
@@ -235,8 +237,12 @@ public partial class DownloadProgressView : UserControl
             PhaseText.Text = Row.IsComplete ? Loc.T("progress.status.complete") : Row.Status == "Downloading" ? (Row.IsYoutube ? Row.HelperPhaseText : StreamMessages.PhaseText(Row.StreamPhase) ?? Loc.T("stream.phase.pieces")) : Row.StatusText;
         }
         JoinPanel.Refresh();
-        AttemptsText.Text = string.IsNullOrWhiteSpace(Row.Attempts) ? "" : Loc.T("progress.attempts.title") + ": " + Row.Attempts;
+        FileChangedPanel.Visibility = Row.IsFileChanged ? Visibility.Visible : Visibility.Collapsed;
+        RefreshChecksum();
+        var attemptsLine = string.IsNullOrWhiteSpace(Row.Attempts) ? "" : Loc.T("progress.attempts.title") + ": " + Row.Attempts;
+        AttemptsText.Text = Row.NoticeText is { } notice ? (attemptsLine.Length > 0 ? notice + Environment.NewLine + attemptsLine : notice) : attemptsLine;
         AttemptsText.Visibility = AttemptsText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (Row.NoticeText is { } mismatch && Notice.Text != mismatch) Notice.Text = mismatch;
         OpenPageButton.Visibility = Row.PageToOpen is null ? Visibility.Collapsed : Visibility.Visible;
         NeoBrowserButton.Visibility = Row.OffersBrowser && OpenInNeoBrowser is not null ? Visibility.Visible : Visibility.Collapsed;
         bool done = Row.IsComplete;
@@ -262,6 +268,12 @@ public partial class DownloadProgressView : UserControl
     /// <summary>Set by the main window: opens the NeoDM browser for this failed download (1.12.0).</summary>
     public Action<string>? OpenInNeoBrowser { get; set; }
     /// <summary>Set by the main window: refreshes the expired link of this download through the browser extension (2.0.0). The stage callback tells what is happening.</summary>
+    /// <summary>2.1.0: the Change link button next to the address (the same window as the right-click entry).</summary>
+    private async void ChangeLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Row.CanChangeLink) return;
+        if (await ChangeLinkWindow.OpenAsync(Window.GetWindow(this), manager, id)) { Notice.Text = Loc.T("changelink.done"); }
+    }
     public Func<string, Action<RefreshStage>, Task<RefreshOutcome>>? RefreshLinkAsync { get; set; }
     private bool refreshing;
     private async void Refresh_Click(object sender, RoutedEventArgs e)
@@ -275,6 +287,22 @@ public partial class DownloadProgressView : UserControl
     }
     private void ShowRefresh(string text) { RefreshText.Text = text; RefreshText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed; RefreshPanel.Visibility = Visibility.Visible; }
     private void NeoBrowser_Click(object sender, RoutedEventArgs e) { if (Row.OffersBrowser) OpenInNeoBrowser?.Invoke(Row.Id); }
+    /// <summary>2.1.0: the line about a pasted checksum (checking with a bar, OK, kept) and the three choices after a mismatch.</summary>
+    private void RefreshChecksum()
+    {
+        var text = Row.ChecksumText;
+        ChecksumLinePanel.Visibility = text is not null && !Row.OffersChecksumChoice ? Visibility.Visible : Visibility.Collapsed;
+        if (text is not null) ChecksumLine.Text = text;
+        ChecksumLine.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, Row.ChecksumProblem ? "ErrorBrush" : "InkBrush");
+        ChecksumBar.Visibility = Row.IsChecksumChecking ? Visibility.Visible : Visibility.Collapsed;
+        if (Row.IsChecksumChecking) { ChecksumBar.Value = Row.ChecksumPercent; ProgressStatus.SetKind(ChecksumBar, "Downloading"); }
+        ChecksumPanel.Visibility = Row.OffersChecksumChoice ? Visibility.Visible : Visibility.Collapsed;
+        if (Row.OffersChecksumChoice) { ChecksumPanelText.Text = Row.ChecksumPanelText; ChecksumValues.Text = Row.ChecksumValuesText; ChecksumValues.Visibility = ChecksumValues.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed; }
+    }
+    private void ChecksumKeep_Click(object sender, RoutedEventArgs e) { if (ChecksumFlow.Apply(manager, Row.Id, ChecksumFlow.Keep)) Refresh(); }
+    private void ChecksumAgain_Click(object sender, RoutedEventArgs e) { if (ChecksumFlow.Apply(manager, Row.Id, ChecksumFlow.DownloadAgain)) Refresh(); }
+    private void ChecksumIgnore_Click(object sender, RoutedEventArgs e) { if (ChecksumFlow.Apply(manager, Row.Id, ChecksumFlow.Ignore)) Refresh(); }
+    private void StartOver_Click(object sender, RoutedEventArgs e) { if (Row.IsFileChanged && StartOverFlow.Ask(HostWindow, manager, Row.Id)) Refresh(); }
     private void OpenPage_Click(object sender, RoutedEventArgs e) { if (Row.PageToOpen is { } page) UrlOpener.Open(page); }
     private void DrawSegments()
     {
